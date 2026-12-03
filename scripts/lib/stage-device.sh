@@ -1,0 +1,70 @@
+#!/bin/sh
+# Stage 2 (runs in chroot, per display): accounts, Wi-Fi, hostname, kiosk and agent config.
+# All values come from the environment; they are never re-evaluated by the shell.
+
+# Admin account
+id "$ADMIN_USER" >/dev/null 2>&1 || adduser -D -s /bin/sh "$ADMIN_USER"
+addgroup "$ADMIN_USER" wheel
+install -d -m 700 -o "$ADMIN_USER" -g "$ADMIN_USER" "/home/$ADMIN_USER/.ssh"
+printf '%s\n' "$SSH_PUBKEY" > "/home/$ADMIN_USER/.ssh/authorized_keys"
+chown "$ADMIN_USER:$ADMIN_USER" "/home/$ADMIN_USER/.ssh/authorized_keys"
+chmod 600 "/home/$ADMIN_USER/.ssh/authorized_keys"
+if [ -n "$ADMIN_PASSWORD" ]; then
+  printf '%s:%s\n' "$ADMIN_USER" "$ADMIN_PASSWORD" | chpasswd
+  echo "%wheel ALL=(ALL:ALL) ALL" > /etc/sudoers.d/10-wheel
+else
+  # no password: unlock the account for key-based SSH, allow passwordless sudo
+  sed -i "s/^$ADMIN_USER:!*:/$ADMIN_USER:*:/" /etc/shadow
+  echo "%wheel ALL=(ALL:ALL) NOPASSWD: ALL" > /etc/sudoers.d/10-wheel
+fi
+chmod 440 /etc/sudoers.d/10-wheel
+
+# Wi-Fi
+mkdir -p /etc/NetworkManager/system-connections
+NMC=/etc/NetworkManager/system-connections/wifi.nmconnection
+{
+  printf '[connection]\nid=wifi\ntype=wifi\nautoconnect=true\n\n'
+  printf '[wifi]\nmode=infrastructure\nssid=%s\n' "$WIFI_SSID"
+  [ -n "$WIFI_MAC" ] && printf 'cloned-mac-address=%s\n' "$WIFI_MAC"
+  printf '\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "$WIFI_PSK"
+  printf '[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'
+} > $NMC
+chmod 600 $NMC
+
+# Hostname, timezone
+printf '%s\n' "$HOSTNAME" > /etc/hostname
+ln -sf "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime
+
+# Kiosk
+mkdir -p /etc/kiosk
+printf "KIOSK_URL='%s'\nROTATION='%s'\nBOOT_INFO_SECONDS='%s'\n" "$KIOSK_URL" "$ROTATION" "$BOOT_INFO_SECONDS" \
+  > /etc/kiosk/kiosk.env
+printf '%s\n' "$KIOSK_URL" > /etc/kiosk/url
+
+# Touchscreen: cage rotates the output but not touch input, so rotate touch via libinput.
+# (verified on the ThinkSmart View with ROTATION=90)
+case "$ROTATION" in
+  90)  TOUCH_MATRIX="0 -1 1 1 0 0" ;;
+  180) TOUCH_MATRIX="-1 0 1 0 -1 1" ;;
+  270) TOUCH_MATRIX="0 1 0 -1 0 1" ;;
+  *)   TOUCH_MATRIX="" ;;
+esac
+mkdir -p /etc/udev/rules.d
+if [ -n "$TOUCH_MATRIX" ]; then
+  printf 'ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="%s"\n' "$TOUCH_MATRIX" \
+    > /etc/udev/rules.d/99-touch-rotation.rules
+else
+  rm -f /etc/udev/rules.d/99-touch-rotation.rules
+fi
+
+# HA agent (systemd EnvironmentFile: no quoting needed, value runs to end of line)
+{
+  printf 'DEVICE_ID=%s\nDEVICE_NAME=%s\nKIOSK_URL=%s\n' "$DEVICE_ID" "$DEVICE_NAME" "$KIOSK_URL"
+  printf 'MQTT_HOST=%s\nMQTT_PORT=%s\nMQTT_USER=%s\nMQTT_PASSWORD=%s\n' "$MQTT_HOST" "$MQTT_PORT" "$MQTT_USER" "$MQTT_PASSWORD"
+  printf 'MQTT_DISCOVERY_PREFIX=%s\nUPDATE_REPO=%s\n' "$MQTT_DISCOVERY_PREFIX" "$UPDATE_REPO"
+} > /etc/tsv-agent.env
+chmod 600 /etc/tsv-agent.env
+
+printf '%s\n' "$TSV_VERSION" > /etc/tsv-version
+
+systemctl enable kiosk.service tsv-agent.service

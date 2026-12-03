@@ -1,0 +1,93 @@
+#!/usr/bin/env bash
+# Prepares the Nura image for one display: Wi-Fi, SSH, kiosk (cage + Firefox) and the HA agent.
+#
+# Usage: scripts/02-prepare-image.sh <device> [extra.env ...]
+#   Loads, in this order (later overrides earlier):
+#     1. config.env               shared (optional)
+#     2. devices/<device>.env     per display
+#     3. extra.env ...            optional extra files
+# Output: build/<device>-rootfs.img (flashed to userdata)
+#
+# Two stages:
+#   1. build/base-rootfs.img   grown image + packages, cached until the Nura image, package list,
+#                              size or stage-base.sh change (REBUILD_BASE=1 forces a rebuild)
+#   2. build/<device>-rootfs.img  clone of the base + overlay + per-display config (fast)
+# On macOS (APFS) images are cloned with `cp -c`: instant and no extra disk space until changed.
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+DEV="${1:?usage: $0 <device> [extra.env ...] (e.g. office)}"; shift
+NURA_IMG="${NURA_IMG:-$(ls "$ROOT"/nura/*-qcom-msm8953.img 2>/dev/null | head -1)}"
+IMG_SIZE_MIB="${IMG_SIZE_MIB:-4000}"   # userdata partition is 4091 MiB
+PACKAGES="${PACKAGES:-$(sed 's/#.*//' "$ROOT/packages.txt" | xargs)}"
+ALPINE="alpine:3.22"
+
+[ -f "$NURA_IMG" ] || { echo "No Nura image found in nura/ (see README)"; exit 1; }
+
+# ---------- configuration ----------
+ENV_FILES=()
+[ -f "$ROOT/config.env" ] && ENV_FILES+=("$ROOT/config.env")
+[ -f "$ROOT/devices/$DEV.env" ] || { echo "devices/$DEV.env is missing"; exit 1; }
+ENV_FILES+=("$ROOT/devices/$DEV.env")
+for f in "$@"; do [ -f "$f" ] || { echo "env file not found: $f"; exit 1; }; ENV_FILES+=("$f"); done
+set -a; for f in "${ENV_FILES[@]}"; do echo "load: ${f#$ROOT/}"; . "$f"; done; set +a
+
+: "${MQTT_PORT:=1883}" "${MQTT_DISCOVERY_PREFIX:=homeassistant}" "${ROTATION:=90}" \
+  "${TIMEZONE:=Europe/Amsterdam}" "${ADMIN_USER:=admin}" "${ADMIN_PASSWORD:=}" \
+  "${MQTT_USER:=}" "${MQTT_PASSWORD:=}" "${WIFI_MAC:=}" "${BOOT_INFO_SECONDS:=15}" \
+  "${UPDATE_REPO=casdr/thinksmart-view-kiosk}"   # empty = no update checks
+TSV_VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
+missing=()
+for v in WIFI_SSID WIFI_PSK SSH_PUBKEY_FILE MQTT_HOST DEVICE_ID DEVICE_NAME HOSTNAME KIOSK_URL; do
+  [ -n "${!v:-}" ] || missing+=("$v")
+done
+[ ${#missing[@]} -eq 0 ] || { echo "Missing variables: ${missing[*]}"; exit 1; }
+SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
+[ -f "$SSH_PUBKEY_FILE" ] || { echo "SSH key not found: $SSH_PUBKEY_FILE"; exit 1; }
+SSH_PUBKEY="$(cat "$SSH_PUBKEY_FILE")"
+DEVICE_VARS=(SSH_PUBKEY WIFI_SSID WIFI_PSK WIFI_MAC ADMIN_USER ADMIN_PASSWORD MQTT_HOST MQTT_PORT
+             MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_PREFIX ROTATION TIMEZONE DEVICE_ID DEVICE_NAME
+             HOSTNAME KIOSK_URL BOOT_INFO_SECONDS UPDATE_REPO TSV_VERSION)
+export "${DEVICE_VARS[@]}" PACKAGES
+
+clone() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
+
+# run_in_image <image> <stage script> [KEY=VALUE ...] [-- env var names to pass]
+run_in_image() {
+  local img="$1" stage="$2"; shift 2
+  local args=(--rm --privileged -v "$ROOT":/w -e "IMG=/w/${img#$ROOT/}" -e "STAGE=/w/${stage#$ROOT/}")
+  while [ $# -gt 0 ]; do
+    if [ "$1" = -- ]; then shift; for v in "$@"; do args+=(-e "$v"); done; break; fi
+    args+=(-e "$1"); shift
+  done
+  docker run "${args[@]}" "$ALPINE" sh -eu /w/scripts/lib/in-image.sh
+}
+
+mkdir -p "$ROOT/build"
+
+# ---------- stage 1: base image (cached) ----------
+BASE="$ROOT/build/base-rootfs.img"
+STAMP_WANT="$(printf '%s\n' "$(basename "$NURA_IMG")" "$IMG_SIZE_MIB" "$PACKAGES" \
+  "$(shasum -a 256 "$ROOT/scripts/lib/stage-base.sh" "$ROOT/scripts/lib/in-image.sh" | cut -d' ' -f1)" \
+  | shasum -a 256 | cut -d' ' -f1)"
+STAMP_HAVE="$(cat "$BASE.stamp" 2>/dev/null || true)"
+if [ "${REBUILD_BASE:-0}" = 1 ] || [ ! -f "$BASE" ] || [ "$STAMP_WANT" != "$STAMP_HAVE" ]; then
+  echo "[stage 1] building base image from $(basename "$NURA_IMG")"
+  rm -f "$BASE" "$BASE.stamp"
+  clone "$NURA_IMG" "$BASE.tmp"
+  truncate -s "${IMG_SIZE_MIB}M" "$BASE.tmp"
+  run_in_image "$BASE.tmp" "$ROOT/scripts/lib/stage-base.sh" GROW=1 -- PACKAGES
+  mv "$BASE.tmp" "$BASE"
+  echo "$STAMP_WANT" > "$BASE.stamp"
+else
+  echo "[stage 1] base image up to date (REBUILD_BASE=1 to force)"
+fi
+
+# ---------- stage 2: per-display image ----------
+OUT="$ROOT/build/$DEV-rootfs.img"
+echo "[stage 2] $DEV -> ${OUT#$ROOT/}"
+rm -f "$OUT"
+clone "$BASE" "$OUT.tmp"
+chmod 600 "$OUT.tmp"   # contains Wi-Fi and MQTT secrets
+run_in_image "$OUT.tmp" "$ROOT/scripts/lib/stage-device.sh" OVERLAY=1 -- "${DEVICE_VARS[@]}"
+mv "$OUT.tmp" "$OUT"
+echo "OK: $OUT"

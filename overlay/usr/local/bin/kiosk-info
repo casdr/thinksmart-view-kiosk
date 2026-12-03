@@ -1,0 +1,60 @@
+#!/bin/sh
+# Prints an HTML page with device info that redirects to the dashboard after N seconds.
+# Usage: kiosk-info <dashboard-url> <seconds>
+URL="$1"; SECS="${2:-15}"
+
+# Wait up to 30 s for an IPv4 address
+i=0
+while [ $i -lt 30 ] && ! ip -4 -o addr show scope global 2>/dev/null | grep -q inet; do
+  sleep 1; i=$((i+1))
+done
+
+esc() { printf '%s' "$1" | sed 's/&/\&amp;/g; s/</\&lt;/g; s/>/\&gt;/g; s/"/\&quot;/g'; }
+row() { printf '<tr><th>%s</th><td>%s</td></tr>\n' "$1" "$(esc "$2")"; }
+
+IFACE="$(ip -4 -o route show default 2>/dev/null | awk '{print $5; exit}')"
+IP="$(ip -4 -o addr show scope global 2>/dev/null | awk '{print $4}' | paste -sd ' ' -)"
+MAC="$( [ -n "$IFACE" ] && cat "/sys/class/net/$IFACE/address" 2>/dev/null)"
+GW="$(ip -4 -o route show default 2>/dev/null | awk '{print $3; exit}')"
+WIFI="$(nmcli -t -f ACTIVE,SSID,SIGNAL dev wifi list --rescan no 2>/dev/null | awk -F: '$1=="yes"{print $2" ("$3"%)"; exit}')"
+AGENT="$(systemctl is-active tsv-agent 2>/dev/null)"
+MQTT="$(cat /run/tsv-agent/status 2>/dev/null || echo unknown)"
+OS="$(. /etc/os-release; echo "$PRETTY_NAME")"
+UP="$(awk '{s=int($1); printf "%dm %ds", s/60, s%60}' /proc/uptime)"
+
+cat <<EOF
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>$(esc "$(hostname)")</title>
+<style>
+  /* vmin = 1% of the short side, so the page looks the same in portrait and landscape */
+  html,body{margin:0;height:100%;background:#111;color:#eee;font-family:"Noto Sans",sans-serif}
+  body{display:flex;flex-direction:column;justify-content:center;padding:0 5vmin;box-sizing:border-box}
+  h1{font-size:4.5vmin;margin:0 0 2.5vmin;font-weight:600}
+  table{border-collapse:collapse;font-size:2.6vmin}
+  th{text-align:left;color:#888;font-weight:400;padding:.5vmin 3vmin .5vmin 0;white-space:nowrap;vertical-align:top}
+  td{font-family:"Noto Sans Mono",monospace;word-break:break-all}
+  .ok{color:#7c7}.bad{color:#e77}
+  p{color:#888;font-size:2.2vmin;margin-top:3vmin}
+</style></head>
+<body onclick="go()">
+<h1>$(esc "$(hostname)")</h1>
+<table>
+$(row "IP address" "${IP:-no network}")
+$(row "MAC address" "${MAC:--}")
+$(row "Gateway" "${GW:--}")
+$(row "Wi-Fi" "${WIFI:--}")
+$(row "HA agent" "$AGENT")
+$(row "MQTT" "$MQTT")
+$(row "Dashboard" "$URL")
+$(row "System" "$OS")
+$(row "Uptime" "$UP")
+</table>
+<p>Opening the dashboard in <span id="n">$SECS</span> s &middot; tap to continue</p>
+<script>
+  const url = $(printf '%s' "$URL" | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/"/');
+  let n = $SECS;
+  function go(){ location.replace(url); }
+  setInterval(() => { n--; document.getElementById("n").textContent = n; if (n <= 0) go(); }, 1000);
+</script>
+</body></html>
+EOF

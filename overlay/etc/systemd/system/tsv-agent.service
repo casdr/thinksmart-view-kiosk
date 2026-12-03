@@ -1,0 +1,15 @@
+[Unit]
+Description=ThinkSmart View Home Assistant agent (MQTT)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+EnvironmentFile=/etc/tsv-agent.env
+ExecStart=/usr/bin/python3 /usr/local/bin/tsv-agent
+RuntimeDirectory=tsv-agent
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,26 @@
+#!/bin/sh
+# Runs inside cage as user "kiosk".
+. /etc/kiosk/kiosk.env
+: "${BOOT_INFO_SECONDS:=15}"
+
+if [ -n "$ROTATION" ] && [ "$ROTATION" != "normal" ]; then
+  for o in $(wlr-randr | awk '/^[^ ]/{print $1}'); do
+    wlr-randr --output "$o" --transform "$ROTATION"
+  done
+fi
+
+URL="$(cat /etc/kiosk/url 2>/dev/null)"
+[ -n "$URL" ] || URL="$KIOSK_URL"
+
+export MOZ_ENABLE_WAYLAND=1
+export MOZ_USE_XINPUT2=1
+PROFILE="$HOME/.kiosk-profile"
+mkdir -p "$PROFILE"
+cp -f /etc/kiosk/user.js "$PROFILE/user.js"
+
+START="$URL"
+if [ "$BOOT_INFO_SECONDS" -gt 0 ] 2>/dev/null; then
+  /usr/local/bin/kiosk-info "$URL" "$BOOT_INFO_SECONDS" > "$HOME/boot-info.html" \
+    && START="file://$HOME/boot-info.html"
+fi
+exec firefox-esr --kiosk --marionette --profile "$PROFILE" "$START"

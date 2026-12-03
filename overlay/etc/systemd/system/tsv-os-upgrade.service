@@ -1,0 +1,9 @@
+[Unit]
+Description=Upgrade system packages and reboot
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/apk upgrade -U
+ExecStartPost=/usr/bin/systemctl reboot

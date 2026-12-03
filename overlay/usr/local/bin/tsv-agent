@@ -1,0 +1,760 @@
+#!/usr/bin/env python3
+"""ThinkSmart View <-> Home Assistant via MQTT discovery.
+
+Entities:
+  light          Screen (on/off + brightness via backlight)
+  number         Screen off after (minutes, 0 = never)
+  switch         Wake on touch
+  text           Dashboard URL (applied without restarting the browser)
+  button         Reload page, Back to dashboard, Restart browser, Reboot, Check for updates
+  update         Kiosk software (GitHub releases), System packages (apk)
+  binary_sensor  Touch (on for 30 s after the last touch)
+  sensor         diagnostics: Wi-Fi (signal, SSID, access point, frequency, link speed),
+                 IP and MAC address, CPU (usage, load, temperature), GPU temperature,
+                 free memory, free disk space, last boot, browser started
+Touching the screen while it is off turns it on (if wake on touch is enabled); that touch is
+not passed to the browser.
+
+Holding volume up and volume down together for 3 seconds restarts the browser.
+
+The browser is driven through Firefox's Marionette port on 127.0.0.1 (started with
+--marionette by kiosk-browser). Publish a URL to tsv/<id>/navigate to show a page temporarily
+(e.g. a camera view); "Back to dashboard" returns to the configured URL.
+"""
+import fcntl
+from datetime import datetime, timezone
+import glob
+import re
+import json
+import os
+import select
+import socket
+import struct
+import subprocess
+import threading
+import urllib.error
+import urllib.request
+import time
+
+import paho.mqtt.client as mqtt
+
+ENV = os.environ
+DEVICE_ID = ENV["DEVICE_ID"]
+DEVICE_NAME = ENV.get("DEVICE_NAME", DEVICE_ID)
+PREFIX = ENV.get("MQTT_DISCOVERY_PREFIX", "homeassistant")
+BASE = f"tsv/{DEVICE_ID}"
+STATE_FILE = "/var/lib/tsv-agent/state.json"
+URL_FILE = "/etc/kiosk/url"
+TOUCH_HOLD = 30
+EVIOCGRAB = 0x40044590
+EV_FMT = "llHHi"
+EV_SIZE = struct.calcsize(EV_FMT)
+
+lock = threading.Lock()
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+state = {"brightness": 80, "timeout_min": 0, "wake_on_touch": True, **load_state()}
+screen_on = True
+last_touch = time.monotonic()
+touch_active = False
+
+
+def save_state():
+    os.makedirs(os.path.dirname(STATE_FILE), exist_ok=True)
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f)
+
+
+# ---------- backlight ----------
+BL = (glob.glob("/sys/class/backlight/*") or [None])[0]
+
+
+def bl_max():
+    with open(f"{BL}/max_brightness") as f:
+        return int(f.read())
+
+
+def bl_write(name, value):
+    try:
+        with open(f"{BL}/{name}", "w") as f:
+            f.write(str(value))
+    except OSError:
+        pass
+
+
+def apply_screen():
+    if not BL:
+        return
+    if screen_on:
+        bl_write("bl_power", 0)
+        bl_write("brightness", max(1, round(bl_max() * state["brightness"] / 100)))
+    else:
+        bl_write("brightness", 0)
+        bl_write("bl_power", 4)
+    grab_touch(not screen_on)
+
+
+# ---------- touch ----------
+touch_fds = []
+
+
+def find_touch_devices():
+    devs = []
+    for ev in glob.glob("/sys/class/input/event*"):
+        try:
+            with open(f"{ev}/device/properties") as f:
+                props = int(f.read().strip().split()[-1], 16)
+        except Exception:
+            continue
+        if props & 0x2:  # INPUT_PROP_DIRECT -> touchscreen
+            devs.append("/dev/input/" + os.path.basename(ev))
+    return devs
+
+
+def grab_touch(grab):
+    for fd in touch_fds:
+        try:
+            fcntl.ioctl(fd, EVIOCGRAB, 1 if grab else 0)
+        except OSError:
+            pass
+
+
+def touch_loop():
+    global last_touch, screen_on
+    for path in find_touch_devices():
+        try:
+            touch_fds.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
+        except OSError as e:
+            print(f"touch: cannot open {path}: {e}", flush=True)
+    if not touch_fds:
+        print("touch: no touchscreen found", flush=True)
+        return
+    while True:
+        r, _, _ = select.select(touch_fds, [], [], 5)
+        for fd in r:
+            try:
+                os.read(fd, EV_SIZE * 64)
+            except BlockingIOError:
+                continue
+            with lock:
+                last_touch = time.monotonic()
+                if not screen_on:
+                    if state["wake_on_touch"]:
+                        screen_on = True
+                        apply_screen()
+                        publish_screen()
+                        time.sleep(0.3)
+                    drain(fd)
+
+
+def drain(fd):
+    try:
+        while os.read(fd, EV_SIZE * 64):
+            pass
+    except BlockingIOError:
+        pass
+
+
+# ---------- hardware buttons ----------
+EV_KEY, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 1, 114, 115
+COMBO = {KEY_VOLUMEDOWN, KEY_VOLUMEUP}
+COMBO_HOLD = 3
+
+
+def has_key(ev, code):
+    """True if input device sysfs dir `ev` reports key `code` (bitmap of longs, highest word first)."""
+    words = (read(f"{ev}/device/capabilities/key", "") or "").split()
+    bits = 0
+    for w in words:
+        bits = (bits << 64) | int(w, 16)
+    return bool(bits >> code & 1)
+
+
+def buttons_loop():
+    fds = []
+    for ev in glob.glob("/sys/class/input/event*"):
+        if any(has_key(ev, k) for k in COMBO):
+            try:
+                fds.append(os.open("/dev/input/" + os.path.basename(ev), os.O_RDONLY | os.O_NONBLOCK))
+            except OSError as e:
+                print(f"buttons: cannot open {ev}: {e}", flush=True)
+    if not fds:
+        print("buttons: no volume keys found", flush=True)
+        return
+    pressed, since, fired = set(), None, False
+    while True:
+        r, _, _ = select.select(fds, [], [], 0.2)
+        for fd in r:
+            try:
+                data = os.read(fd, EV_SIZE * 64)
+            except BlockingIOError:
+                continue
+            for i in range(0, len(data) - EV_SIZE + 1, EV_SIZE):
+                _, _, etype, code, value = struct.unpack(EV_FMT, data[i:i + EV_SIZE])
+                if etype == EV_KEY and code in COMBO:
+                    (pressed.add if value else pressed.discard)(code)
+        if pressed >= COMBO:
+            since = since or time.monotonic()
+            if not fired and time.monotonic() - since >= COMBO_HOLD:
+                fired = True
+                print("buttons: volume up + down held, restarting browser", flush=True)
+                wake_screen()
+                subprocess.run(["systemctl", "restart", "kiosk.service"])
+        else:
+            since, fired = None, False
+
+
+def wake_screen():
+    global screen_on, last_touch
+    with lock:
+        last_touch = time.monotonic()
+        if not screen_on:
+            screen_on = True
+            apply_screen()
+            publish_screen()
+
+
+# ---------- updates ----------
+UPDATE_REPO = ENV.get("UPDATE_REPO", "casdr/thinksmart-view-kiosk")
+UPDATE_CHECK_INTERVAL = 6 * 3600
+updates = {"software": {}, "system": {}}
+UPDATE_UNITS = {"software": "tsv-update.service", "system": "tsv-os-upgrade.service"}
+
+
+def unit_active(unit):
+    return run("systemctl", "is-active", unit).strip() in ("active", "activating")
+
+
+def installed_version():
+    return read("/etc/tsv-version") or "dev"
+
+
+def check_software():
+    info = {"installed_version": installed_version(), "title": "thinksmart-view-kiosk"}
+    info["latest_version"] = info["installed_version"]
+    if UPDATE_REPO:
+        try:
+            req = urllib.request.Request(f"https://api.github.com/repos/{UPDATE_REPO}/releases/latest",
+                                         headers={"Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(req, timeout=30) as r:
+                rel = json.load(r)
+            info.update(latest_version=rel["tag_name"], release_url=rel["html_url"],
+                        release_summary=(rel.get("body") or "")[:255])
+        except urllib.error.HTTPError as e:
+            if e.code != 404:  # 404 = no releases yet
+                print(f"updates: GitHub: {e}", flush=True)
+        except Exception as e:
+            print(f"updates: GitHub: {e}", flush=True)
+    return info
+
+
+def check_system():
+    os_version = run("sh", "-c", ". /etc/os-release; echo $VERSION_ID").strip() or "unknown"
+    subprocess.run(["apk", "update", "-q"], capture_output=True, timeout=300)
+    pending = [line.split()[0] for line in run("apk", "list", "-u").splitlines() if line.strip()]
+    info = {"installed_version": os_version, "latest_version": os_version, "title": "System packages"}
+    if pending:
+        info["latest_version"] = f"{os_version} (+{len(pending)})"
+        info["release_summary"] = f"{len(pending)} package upgrades: " + ", ".join(pending)[:200]
+    return info
+
+
+def publish_update(kind):
+    info = dict(updates[kind], in_progress=unit_active(UPDATE_UNITS[kind]))
+    client.publish(f"{BASE}/update/{kind}", json.dumps(info), retain=True)
+
+
+def check_updates():
+    for kind, check in (("software", check_software), ("system", check_system)):
+        try:
+            updates[kind] = check()
+        except Exception as e:
+            print(f"updates: {kind}: {e}", flush=True)
+        publish_update(kind)
+
+
+def install_update(kind):
+    subprocess.run(["systemctl", "start", "--no-block", UPDATE_UNITS[kind]])
+    time.sleep(1)
+    publish_update(kind)
+    while unit_active(UPDATE_UNITS[kind]):  # the software update restarts this agent
+        time.sleep(5)
+    check_updates()
+
+
+# ---------- browser control (Firefox Marionette) ----------
+class Marionette:
+    """Minimal client for Firefox's Marionette protocol: length-prefixed JSON over TCP."""
+
+    def __init__(self, port=2828):
+        self.port, self.sock, self.msg_id = port, None, 0
+        self.lock = threading.Lock()
+
+    def _recv(self):
+        buf = b""
+        while not buf.endswith(b":"):
+            c = self.sock.recv(1)
+            if not c:
+                raise ConnectionError("marionette closed")
+            buf += c
+        size, data = int(buf[:-1]), b""
+        while len(data) < size:
+            chunk = self.sock.recv(size - len(data))
+            if not chunk:
+                raise ConnectionError("marionette closed")
+            data += chunk
+        return json.loads(data)
+
+    def _send(self, cmd, params):
+        self.msg_id += 1
+        body = json.dumps([0, self.msg_id, cmd, params]).encode()
+        self.sock.sendall(f"{len(body)}:".encode() + body)
+        while True:
+            msg = self._recv()
+            if msg[0] == 1 and msg[1] == self.msg_id:
+                if msg[2]:
+                    raise RuntimeError(msg[2].get("message", msg[2]))
+                return msg[3]
+
+    def _connect(self):
+        self.close()
+        self.sock = socket.create_connection(("127.0.0.1", self.port), timeout=30)
+        self._recv()  # hello
+        self._send("WebDriver:NewSession", {"capabilities": {"alwaysMatch": {"pageLoadStrategy": "none"}}})
+
+    def close(self):
+        if self.sock:
+            try:
+                self.sock.close()
+            except OSError:
+                pass
+        self.sock = None
+
+    def call(self, cmd, params=None):
+        """Run a command, reconnecting once (the browser may have restarted). None on failure."""
+        with self.lock:
+            for attempt in (1, 2):
+                try:
+                    if not self.sock:
+                        self._connect()
+                    return self._send(cmd, params or {})
+                except Exception as e:
+                    self.close()
+                    if attempt == 2:
+                        print(f"marionette: {cmd}: {e}", flush=True)
+            return None
+
+
+browser = Marionette()
+
+
+def navigate(url):
+    """Load a URL in the running browser; restart the browser if that is not possible."""
+    if browser.call("WebDriver:Navigate", {"url": url}) is None:
+        subprocess.run(["systemctl", "restart", "kiosk.service"])
+
+
+def current_page():
+    r = browser.call("WebDriver:GetCurrentURL")
+    url = r.get("value") if isinstance(r, dict) else None
+    return url[:255] if url else None
+
+
+# ---------- sensors ----------
+def read(path, default=None):
+    try:
+        with open(path) as f:
+            return f.read().strip()
+    except OSError:
+        return default
+
+
+def run(*cmd):
+    try:
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=10).stdout
+    except Exception:
+        return ""
+
+
+def iso(ts):
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+
+
+def zone_temps():
+    temps = {}
+    for z in glob.glob("/sys/class/thermal/thermal_zone*"):
+        t, kind = read(f"{z}/temp"), read(f"{z}/type", "")
+        if t:
+            temps[kind] = int(t) / 1000
+    return temps
+
+
+def default_iface():
+    for line in (read("/proc/net/route", "") or "").splitlines()[1:]:
+        f = line.split()
+        if len(f) > 2 and f[1] == "00000000":
+            return f[0]
+    return None
+
+
+def wifi_info(iface):
+    """Signal, SSID, access point, frequency and link speed from `iw dev <if> link`."""
+    out = run("iw", "dev", iface, "link") if iface else ""
+    info = {}
+    m = re.search(r"Connected to ([0-9a-f:]{17})", out)
+    if m:
+        info["bssid"] = m.group(1).upper()
+    for key, rx, conv in (("ssid", r"SSID: (.+)", str),
+                          ("freq", r"freq: ([\d.]+)", lambda v: int(float(v))),
+                          ("signal", r"signal: (-?\d+) dBm", int),
+                          ("tx_rate", r"tx bitrate: ([\d.]+)", float),
+                          ("rx_rate", r"rx bitrate: ([\d.]+)", float)):
+        m = re.search(rx, out)
+        if m:
+            info[key] = conv(m.group(1).strip())
+    info["rate"] = info.pop("tx_rate", None) or info.pop("rx_rate", None)
+    info.pop("rx_rate", None)
+    return info
+
+
+def ipv4(iface):
+    out = run("ip", "-4", "-o", "addr", "show", "dev", iface) if iface else ""
+    m = re.search(r"inet (\d+\.\d+\.\d+\.\d+)", out)
+    return m.group(1) if m else None
+
+
+_cpu_prev = None
+
+
+def cpu_usage():
+    global _cpu_prev
+    f = [int(x) for x in read("/proc/stat").splitlines()[0].split()[1:]]
+    idle, total = f[3] + f[4], sum(f)
+    prev, _cpu_prev = _cpu_prev, (idle, total)
+    if not prev or total == prev[1]:
+        return None
+    return round(100 * (1 - (idle - prev[0]) / (total - prev[1])), 1)
+
+
+def mem_free_mb():
+    for line in read("/proc/meminfo", "").splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) // 1024
+    return None
+
+
+def disk_free_mb(path="/"):
+    st = os.statvfs(path)
+    return st.f_bavail * st.f_frsize // (1024 * 1024)
+
+
+def boot_time():
+    for line in read("/proc/stat", "").splitlines():
+        if line.startswith("btime "):
+            return iso(int(line.split()[1]))
+    return None
+
+
+def browser_started():
+    out = run("systemctl", "show", "kiosk.service", "-p", "ActiveEnterTimestamp", "--timestamp=unix")
+    m = re.search(r"@(\d+)", out)
+    return iso(int(m.group(1))) if m else None
+
+
+def collect_sensors():
+    iface = default_iface()
+    wifi = wifi_info(iface)
+    temps = zone_temps()
+    cpu = [v for k, v in temps.items() if k.startswith("cpu")] or list(temps.values())
+    return {
+        "temp": round(max(cpu), 1) if cpu else None,
+        "gpu_temp": round(temps["gpu-thermal"], 1) if "gpu-thermal" in temps else None,
+        "cpu": cpu_usage(),
+        "load": float(read("/proc/loadavg", "0").split()[0]),
+        "mem": mem_free_mb(),
+        "disk": disk_free_mb(),
+        "wifi": wifi.get("signal"),
+        "ssid": wifi.get("ssid"),
+        "bssid": wifi.get("bssid"),
+        "freq": wifi.get("freq"),
+        "rate": wifi.get("rate"),
+        "ip": ipv4(iface),
+        "mac": read(f"/sys/class/net/{iface}/address") if iface else None,
+        "boot": boot_time(),
+        "browser": browser_started(),
+        "page": current_page(),
+    }
+
+
+# ---------- mqtt ----------
+try:  # paho-mqtt 2.x
+    client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1, client_id=f"tsv-{DEVICE_ID}")
+except AttributeError:  # paho-mqtt 1.x
+    client = mqtt.Client(client_id=f"tsv-{DEVICE_ID}")
+if ENV.get("MQTT_USER"):
+    client.username_pw_set(ENV["MQTT_USER"], ENV.get("MQTT_PASSWORD"))
+client.will_set(f"{BASE}/status", "offline", retain=True)
+
+DEVICE = {
+    "identifiers": [f"tsv_{DEVICE_ID}"],
+    "name": DEVICE_NAME,
+    "manufacturer": "Lenovo",
+    "model": "ThinkSmart View CD-18781Y",
+    "sw_version": f"{run('sh', '-c', '. /etc/os-release; echo $PRETTY_NAME').strip()} "
+                  f"(kernel {os.uname().release})",
+}
+_mac = read(f"/sys/class/net/{default_iface() or 'wlan0'}/address")
+if _mac:
+    DEVICE["connections"] = [["mac", _mac]]
+
+
+def disc(component, key, cfg):
+    cfg.update({
+        "unique_id": f"tsv_{DEVICE_ID}_{key}",
+        "default_entity_id": f"{component}.{DEVICE_ID}_{key}",
+        "availability_topic": f"{BASE}/status",
+        "device": DEVICE,
+    })
+    client.publish(f"{PREFIX}/{component}/tsv_{DEVICE_ID}/{key}/config", json.dumps(cfg), retain=True)
+
+
+def publish_discovery():
+    disc("light", "screen", {
+        "name": "Screen", "icon": "mdi:monitor",
+        "command_topic": f"{BASE}/screen/set", "state_topic": f"{BASE}/screen/state",
+        "brightness_command_topic": f"{BASE}/brightness/set",
+        "brightness_state_topic": f"{BASE}/brightness/state", "brightness_scale": 100,
+        "on_command_type": "last",
+    })
+    disc("number", "screen_off_timeout", {
+        "name": "Screen off after", "icon": "mdi:timer-outline", "entity_category": "config",
+        "command_topic": f"{BASE}/timeout/set", "state_topic": f"{BASE}/timeout/state",
+        "min": 0, "max": 240, "step": 1, "unit_of_measurement": "min", "mode": "box",
+    })
+    disc("switch", "wake_on_touch", {
+        "name": "Wake on touch", "icon": "mdi:gesture-tap", "entity_category": "config",
+        "command_topic": f"{BASE}/wake_on_touch/set", "state_topic": f"{BASE}/wake_on_touch/state",
+    })
+    disc("text", "url", {
+        "name": "Dashboard URL", "icon": "mdi:web", "entity_category": "config",
+        "command_topic": f"{BASE}/url/set", "state_topic": f"{BASE}/url/state", "max": 255,
+    })
+    disc("button", "reload_page", {
+        "name": "Reload page", "command_topic": f"{BASE}/cmd", "payload_press": "reload",
+        "icon": "mdi:refresh",
+    })
+    disc("button", "dashboard", {
+        "name": "Back to dashboard", "command_topic": f"{BASE}/cmd", "payload_press": "dashboard",
+        "icon": "mdi:view-dashboard",
+    })
+    disc("button", "restart_browser", {
+        "name": "Restart browser", "command_topic": f"{BASE}/cmd", "payload_press": "restart_browser",
+        "entity_category": "config", "icon": "mdi:web-refresh",
+    })
+    disc("button", "reboot", {
+        "name": "Reboot", "command_topic": f"{BASE}/cmd", "payload_press": "reboot",
+        "device_class": "restart", "entity_category": "config",
+    })
+    disc("button", "check_updates", {
+        "name": "Check for updates", "command_topic": f"{BASE}/cmd", "payload_press": "check_updates",
+        "entity_category": "config", "icon": "mdi:update",
+    })
+    for kind, name in (("software", "Kiosk software"), ("system", "System packages")):
+        disc("update", kind, {
+            "name": name, "state_topic": f"{BASE}/update/{kind}",
+            "command_topic": f"{BASE}/update/{kind}/install", "payload_install": "install",
+            "device_class": "firmware", "entity_category": "config",
+        })
+    disc("binary_sensor", "touch", {
+        "name": "Touch", "state_topic": f"{BASE}/touch", "device_class": "occupancy",
+    })
+    for key, field, name, extra in SENSORS:
+        disc("sensor", key, {
+            "name": name, "state_topic": f"{BASE}/sensors", "entity_category": "diagnostic",
+            "value_template": "{{ value_json.%s }}" % field,
+            **extra,
+        })
+
+
+MEASURE = {"state_class": "measurement"}
+SENSORS = [  # (key, json field, name, extra discovery config)
+    ("cpu_temperature", "temp", "CPU temperature",
+     {"device_class": "temperature", "unit_of_measurement": "°C", **MEASURE}),
+    ("gpu_temperature", "gpu_temp", "GPU temperature",
+     {"device_class": "temperature", "unit_of_measurement": "°C", **MEASURE}),
+    ("cpu_usage", "cpu", "CPU usage", {"unit_of_measurement": "%", "icon": "mdi:chip", **MEASURE}),
+    ("cpu_load", "load", "CPU load (1 min)", {"icon": "mdi:gauge", **MEASURE}),
+    ("memory_free", "mem", "Free memory",
+     {"device_class": "data_size", "unit_of_measurement": "MB", "icon": "mdi:memory", **MEASURE}),
+    ("disk_free", "disk", "Free disk space",
+     {"device_class": "data_size", "unit_of_measurement": "MB", "icon": "mdi:harddisk", **MEASURE}),
+    ("wifi_signal", "wifi", "Wi-Fi signal",
+     {"device_class": "signal_strength", "unit_of_measurement": "dBm", **MEASURE}),
+    ("wifi_ssid", "ssid", "Wi-Fi SSID", {"icon": "mdi:wifi"}),
+    ("wifi_access_point", "bssid", "Wi-Fi access point", {"icon": "mdi:access-point"}),
+    ("wifi_frequency", "freq", "Wi-Fi frequency",
+     {"device_class": "frequency", "unit_of_measurement": "MHz", "icon": "mdi:sine-wave"}),
+    ("wifi_link_speed", "rate", "Wi-Fi link speed",
+     {"device_class": "data_rate", "unit_of_measurement": "Mbit/s", **MEASURE}),
+    ("ip_address", "ip", "IP address", {"icon": "mdi:ip-network"}),
+    ("mac_address", "mac", "MAC address", {"icon": "mdi:network-outline"}),
+    ("last_boot", "boot", "Last boot", {"device_class": "timestamp"}),
+    ("browser_started", "browser", "Browser started", {"device_class": "timestamp", "icon": "mdi:firefox"}),
+    ("current_page", "page", "Current page", {"icon": "mdi:web"}),
+]
+
+
+def publish_screen():
+    client.publish(f"{BASE}/screen/state", "ON" if screen_on else "OFF", retain=True)
+    client.publish(f"{BASE}/brightness/state", state["brightness"], retain=True)
+
+
+def read_url():
+    try:
+        with open(URL_FILE) as f:
+            return f.read().strip()
+    except OSError:
+        return ENV.get("KIOSK_URL", "")
+
+
+def publish_all():
+    publish_screen()
+    client.publish(f"{BASE}/timeout/state", state["timeout_min"], retain=True)
+    client.publish(f"{BASE}/wake_on_touch/state", "ON" if state["wake_on_touch"] else "OFF", retain=True)
+    client.publish(f"{BASE}/url/state", read_url(), retain=True)
+    client.publish(f"{BASE}/touch", "OFF", retain=True)
+    for kind in updates:
+        if updates[kind]:
+            publish_update(kind)
+
+
+STATUS_FILE = "/run/tsv-agent/status"  # read by kiosk-info
+
+
+def write_status(text):
+    try:
+        with open(STATUS_FILE, "w") as f:
+            f.write(text + "\n")
+    except OSError:
+        pass
+
+
+def on_disconnect(c, userdata, *args):
+    write_status(f"disconnected from {ENV['MQTT_HOST']}")
+
+
+def on_connect(c, userdata, flags, rc, props=None):
+    print(f"mqtt: connected (rc={rc})", flush=True)
+    if rc != 0:
+        write_status(f"connection refused by {ENV['MQTT_HOST']} (rc={rc})")
+        return
+    write_status(f"connected to {ENV['MQTT_HOST']}:{ENV.get('MQTT_PORT', 1883)}")
+    publish_discovery()
+    c.subscribe(f"{BASE}/+/set")
+    c.subscribe(f"{BASE}/cmd")
+    c.subscribe(f"{BASE}/navigate")
+    c.subscribe(f"{BASE}/update/+/install")
+    c.publish(f"{BASE}/status", "online", retain=True)
+    publish_all()
+
+
+def on_message(c, userdata, msg):
+    global screen_on, last_touch
+    payload = msg.payload.decode().strip()
+    topic = msg.topic[len(BASE) + 1:]
+    with lock:
+        if topic == "screen/set":
+            screen_on = payload == "ON"
+            last_touch = time.monotonic()
+            apply_screen()
+            publish_screen()
+        elif topic == "brightness/set":
+            state["brightness"] = max(1, min(100, int(float(payload))))
+            screen_on = True
+            last_touch = time.monotonic()
+            save_state()
+            apply_screen()
+            publish_screen()
+        elif topic == "timeout/set":
+            state["timeout_min"] = max(0, int(float(payload)))
+            save_state()
+            c.publish(f"{BASE}/timeout/state", state["timeout_min"], retain=True)
+        elif topic == "wake_on_touch/set":
+            state["wake_on_touch"] = payload == "ON"
+            save_state()
+            c.publish(f"{BASE}/wake_on_touch/state", payload, retain=True)
+        elif topic == "url/set":
+            with open(URL_FILE, "w") as f:
+                f.write(payload + "\n")
+            c.publish(f"{BASE}/url/state", payload, retain=True)
+            background(navigate, payload)
+        elif topic == "navigate" and payload:
+            background(navigate, payload)
+        elif topic == "cmd" and payload == "dashboard":
+            background(navigate, read_url())
+        elif topic == "cmd" and payload == "reload":
+            background(browser.call, "WebDriver:Refresh")
+        elif topic in ("update/software/install", "update/system/install"):
+            background(install_update, topic.split("/")[1])
+        elif topic == "cmd" and payload == "check_updates":
+            background(check_updates)
+        elif topic == "cmd" and payload == "restart_browser":
+            subprocess.run(["systemctl", "restart", "kiosk.service"])
+        elif topic == "cmd" and payload == "reboot":
+            c.publish(f"{BASE}/status", "offline", retain=True)
+            subprocess.run(["systemctl", "reboot"])
+
+
+def background(fn, *args):
+    threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+client.on_connect = on_connect
+client.on_disconnect = on_disconnect
+client.on_message = on_message
+
+
+def main():
+    global screen_on, touch_active
+    write_status(f"connecting to {ENV['MQTT_HOST']}")
+    apply_screen()
+    threading.Thread(target=touch_loop, daemon=True).start()
+    threading.Thread(target=buttons_loop, daemon=True).start()
+    client.connect_async(ENV["MQTT_HOST"], int(ENV.get("MQTT_PORT", 1883)), keepalive=30)
+    client.loop_start()
+    last_sensors = 0.0
+    last_update_check = time.monotonic() - UPDATE_CHECK_INTERVAL + 30  # first check 30 s after start
+    while True:
+        now = time.monotonic()
+        with lock:
+            active = now - last_touch < TOUCH_HOLD
+            if active != touch_active:
+                touch_active = active
+                client.publish(f"{BASE}/touch", "ON" if active else "OFF", retain=True)
+            t = state["timeout_min"]
+            if screen_on and t and now - last_touch > t * 60:
+                screen_on = False
+                apply_screen()
+                publish_screen()
+        if now - last_update_check > UPDATE_CHECK_INTERVAL:
+            last_update_check = now
+            background(check_updates)
+        if now - last_sensors > 60:
+            last_sensors = now
+            try:
+                client.publish(f"{BASE}/sensors", json.dumps(collect_sensors()))
+            except Exception as e:
+                print(f"sensors: {e}", flush=True)
+        time.sleep(1)
+
+
+if __name__ == "__main__":
+    main()

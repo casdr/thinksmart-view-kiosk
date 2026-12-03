@@ -1,0 +1,16 @@
+# Secrets and local configuration
+config.env
+devices/*.env
+!devices/example.env
+
+# Downloads, build output and device backups
+edl/
+nura/
+build/
+backup-*/
+*.img
+*.img.xz
+*.log
+__pycache__/
+.DS_Store
+._*
