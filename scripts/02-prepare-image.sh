@@ -29,12 +29,19 @@ ENV_FILES=()
 [ -f "$ROOT/devices/$DEV.env" ] || { echo "devices/$DEV.env is missing"; exit 1; }
 ENV_FILES+=("$ROOT/devices/$DEV.env")
 for f in "$@"; do [ -f "$f" ] || { echo "env file not found: $f"; exit 1; }; ENV_FILES+=("$f"); done
-set -a; for f in "${ENV_FILES[@]}"; do echo "load: ${f#$ROOT/}"; . "$f"; done; set +a
+set -a
+for f in "${ENV_FILES[@]}"; do
+  echo "load: ${f#"$ROOT"/}"
+  # shellcheck source=/dev/null
+  . "$f"
+done
+set +a
 
 : "${MQTT_PORT:=1883}" "${MQTT_DISCOVERY_PREFIX:=homeassistant}" "${ROTATION:=90}" \
   "${TIMEZONE:=Europe/Amsterdam}" "${ADMIN_USER:=admin}" "${ADMIN_PASSWORD:=}" \
   "${MQTT_USER:=}" "${MQTT_PASSWORD:=}" "${WIFI_MAC:=}" "${BOOT_INFO_SECONDS:=15}" \
   "${UPDATE_REPO=casdr/thinksmart-view-kiosk}"   # empty = no update checks
+# shellcheck disable=SC2034  # exported below via DEVICE_VARS
 TSV_VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
 missing=()
 for v in WIFI_SSID WIFI_PSK SSH_PUBKEY_FILE MQTT_HOST DEVICE_ID DEVICE_NAME HOSTNAME KIOSK_URL; do
@@ -43,6 +50,7 @@ done
 [ ${#missing[@]} -eq 0 ] || { echo "Missing variables: ${missing[*]}"; exit 1; }
 SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
 [ -f "$SSH_PUBKEY_FILE" ] || { echo "SSH key not found: $SSH_PUBKEY_FILE"; exit 1; }
+# shellcheck disable=SC2034  # exported below via DEVICE_VARS
 SSH_PUBKEY="$(cat "$SSH_PUBKEY_FILE")"
 DEVICE_VARS=(SSH_PUBKEY WIFI_SSID WIFI_PSK WIFI_MAC ADMIN_USER ADMIN_PASSWORD MQTT_HOST MQTT_PORT
              MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_PREFIX ROTATION TIMEZONE DEVICE_ID DEVICE_NAME

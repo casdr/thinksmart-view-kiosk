@@ -1,0 +1,50 @@
+---
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEFAULT_PYTHON: "3.14"
+  PYTHON_SCRIPTS: overlay/usr/local/bin/tsv-agent overlay/usr/local/bin/tsv-update
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+
+      - name: Set up uv and Python ${{ env.DEFAULT_PYTHON }}
+        uses: astral-sh/setup-uv@v10.4.0
+        with:
+          python-version: ${{ env.DEFAULT_PYTHON }}
+
+      - name: Shell scripts (shellcheck)
+        run: >-
+          shellcheck --severity=warning
+          scripts/*.sh scripts/lib/*.sh
+          overlay/usr/local/bin/kiosk-browser overlay/usr/local/bin/kiosk-info
+
+      - name: Python scripts (ruff)
+        run: uvx ruff check --select E,F,W,B --line-length 120 ${PYTHON_SCRIPTS}
+
+      - name: Python scripts compile
+        run: python -m py_compile ${PYTHON_SCRIPTS}
+
+      - name: Spelling (codespell)
+        run: uvx codespell --ignore-words=.codespell-ignore --skip=.git
+
+      - name: YAML (yamllint)
+        run: uvx yamllint --strict .github

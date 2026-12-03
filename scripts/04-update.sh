@@ -9,7 +9,9 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 DEV="${1:?usage: $0 <device> [host]}"
 [ -f "$ROOT/devices/$DEV.env" ] || { echo "devices/$DEV.env is missing"; exit 1; }
 set -a
+# shellcheck source=/dev/null
 [ -f "$ROOT/config.env" ] && . "$ROOT/config.env"
+# shellcheck source=/dev/null
 . "$ROOT/devices/$DEV.env"
 set +a
 HOST="${2:-${DEVICE_HOST:-$HOSTNAME}}"

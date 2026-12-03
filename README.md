@@ -46,7 +46,10 @@ The agent drives Firefox through its Marionette port, which listens on 127.0.0.1
 
 With wake on touch enabled, touching the screen while it is off turns it back on. That touch is not passed to the browser.
 
-Hold **volume up and volume down together for 3 seconds** to restart the browser from the device itself.
+Hold **volume up and volume down together** on the device itself:
+
+- 3 seconds, then release: restart the browser
+- 10 seconds: reboot
 
 ## Requirements
 

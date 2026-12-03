@@ -1,0 +1,6 @@
+---
+blank_issues_enabled: false
+contact_links:
+  - name: msm8953 mainline (kernel and drivers)
+    url: https://github.com/msm8953-mainline
+    about: Kernel, drivers and hardware support (speaker, camera, sensors) belong upstream.

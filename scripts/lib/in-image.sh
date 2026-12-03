@@ -14,7 +14,9 @@ if [ "${GROW:-0}" = 1 ]; then
 fi
 # prints "<start> <size>" (in sectors) of partition N
 part() { sfdisk -d "$IMG" | grep 'start=' | sed -n "${1}p" | awk -F'[=,]' '{gsub(/ /,"",$2); gsub(/ /,"",$4); print $2, $4}'; }
+# shellcheck disable=SC2046  # "start size" is split into $1 $2 on purpose
 set -- $(part 1); P1_START=$1; P1_SIZE=$2
+# shellcheck disable=SC2046
 set -- $(part 2); P2_START=$1; P2_SIZE=$2
 LR=$(losetup -f --show -o $((P2_START*512)) --sizelimit $((P2_SIZE*512)) "$IMG")
 LB=$(losetup -f --show -o $((P1_START*512)) --sizelimit $((P1_SIZE*512)) "$IMG")

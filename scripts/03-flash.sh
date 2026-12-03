@@ -23,8 +23,8 @@ fi
 
 if [ "${YES:-0}" != 1 ]; then
   echo "This overwrites the boot and userdata partitions of '$DEV'. Android will no longer boot."
-  read -r -p "Type the device name ($DEV) to continue: " ans
-  [ "$ans" = "$DEV" ] || { echo "Aborted."; exit 1; }
+  read -r -p "Type the device name ($DEV) to continue: " answer
+  [ "$answer" = "$DEV" ] || { echo "Aborted."; exit 1; }
 fi
 
 "$EDL" w boot "$LK2ND"

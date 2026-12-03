@@ -23,7 +23,7 @@ chmod 440 /etc/sudoers.d/10-wheel
 mkdir -p /etc/NetworkManager/system-connections
 NMC=/etc/NetworkManager/system-connections/wifi.nmconnection
 {
-  printf '[connection]\nid=wifi\ntype=wifi\nautoconnect=true\n\n'
+  printf '[connection]\nid=wifi\ntype=wifi\nautoconnect=true\nautoconnect-retries=0\n\n'
   printf '[wifi]\nmode=infrastructure\nssid=%s\n' "$WIFI_SSID"
   [ -n "$WIFI_MAC" ] && printf 'cloned-mac-address=%s\n' "$WIFI_MAC"
   printf '\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "$WIFI_PSK"
@@ -32,6 +32,7 @@ NMC=/etc/NetworkManager/system-connections/wifi.nmconnection
 chmod 600 $NMC
 
 # Hostname, timezone
+# shellcheck disable=SC3028  # HOSTNAME is our own variable from the device file
 printf '%s\n' "$HOSTNAME" > /etc/hostname
 ln -sf "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime
 

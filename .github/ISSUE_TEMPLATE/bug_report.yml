@@ -1,0 +1,48 @@
+---
+name: Bug report
+description: Something on the display doesn't work as described.
+labels: [bugfix]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: The installed version of the "Kiosk software" update entity, or `cat /etc/tsv-version`.
+      placeholder: "v0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: nura
+    attributes:
+      label: Nura image
+      description: The image file you flashed, and the output of `uname -r`.
+      placeholder: "20261127-0831-nura-v26.06-phosh-qcom-msm8953.img, 7.0.9-msm8953"
+  - type: dropdown
+    id: step
+    attributes:
+      label: Where it goes wrong
+      options:
+        - Backup or flashing (EDL)
+        - Building the image
+        - First boot / Wi-Fi
+        - Kiosk browser / display / touch
+        - Home Assistant entities (MQTT)
+        - Updates
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log
+      description: >-
+        Script output, or `journalctl -u tsv-agent -u kiosk -b` from the display.
+        Leave out passwords, Wi-Fi keys and IP addresses you want to keep private.
+      render: text

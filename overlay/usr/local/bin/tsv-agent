@@ -15,7 +15,8 @@ Entities:
 Touching the screen while it is off turns it on (if wake on touch is enabled); that touch is
 not passed to the browser.
 
-Holding volume up and volume down together for 3 seconds restarts the browser.
+Hold volume up and volume down together: 3 seconds then release restarts the browser,
+10 seconds reboots the device.
 
 The browser is driven through Firefox's Marionette port on 127.0.0.1 (started with
 --marionette by kiosk-browser). Publish a URL to tsv/<id>/navigate to show a page temporarily
@@ -166,7 +167,8 @@ def drain(fd):
 # ---------- hardware buttons ----------
 EV_KEY, KEY_VOLUMEDOWN, KEY_VOLUMEUP = 1, 114, 115
 COMBO = {KEY_VOLUMEDOWN, KEY_VOLUMEUP}
-COMBO_HOLD = 3
+COMBO_RESTART = 3   # seconds held, acted on when released
+COMBO_REBOOT = 10   # seconds held, acted on immediately
 
 
 def has_key(ev, code):
@@ -203,12 +205,16 @@ def buttons_loop():
                     (pressed.add if value else pressed.discard)(code)
         if pressed >= COMBO:
             since = since or time.monotonic()
-            if not fired and time.monotonic() - since >= COMBO_HOLD:
+            if not fired and time.monotonic() - since >= COMBO_REBOOT:
                 fired = True
-                print("buttons: volume up + down held, restarting browser", flush=True)
+                print("buttons: volume up + down held 10 s, rebooting", flush=True)
+                client.publish(f"{BASE}/status", "offline", retain=True)
+                subprocess.run(["systemctl", "reboot"])
+        else:
+            if since and not fired and time.monotonic() - since >= COMBO_RESTART:
+                print("buttons: volume up + down held 3 s, restarting browser", flush=True)
                 wake_screen()
                 subprocess.run(["systemctl", "restart", "kiosk.service"])
-        else:
             since, fired = None, False
 
 
