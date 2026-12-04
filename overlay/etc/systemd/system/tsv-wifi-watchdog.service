@@ -1,0 +1,12 @@
+[Unit]
+Description=ThinkSmart View Wi-Fi watchdog
+After=NetworkManager.service
+Wants=NetworkManager.service
+
+[Service]
+ExecStart=/bin/sh /usr/local/bin/tsv-wifi-watchdog
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

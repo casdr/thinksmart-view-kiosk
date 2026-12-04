@@ -6,6 +6,7 @@ Turn a Lenovo ThinkSmart View (CD-18781Y) into a Home Assistant wall display run
 - Kiosk: [cage](https://github.com/cage-kiosk/cage) + Firefox ESR, no desktop shell
 - Wi-Fi, SSH key and hostname configured before first boot
 - `tsv-agent`: a small MQTT agent that shows up in Home Assistant via MQTT discovery
+- A Wi-Fi watchdog (`tsv-wifi-watchdog`): when the gateway stops answering it restarts the connection after 1 minute, reloads the Wi-Fi driver after 5 minutes and reboots after 15 minutes (only when the display has been up for more than an hour). Check it with `journalctl -u tsv-wifi-watchdog`.
 - An info page at every browser start (hostname, IP, MAC, Wi-Fi, MQTT status) for `BOOT_INFO_SECONDS`. Tap to skip it.
 
 ## Home Assistant entities

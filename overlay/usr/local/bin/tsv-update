@@ -21,6 +21,7 @@ import urllib.request
 
 REPO = os.environ.get("UPDATE_REPO", "casdr/thinksmart-view-kiosk")  # empty = no GitHub updates
 VERSION_FILE = "/etc/tsv-version"
+ENABLE_UNITS = ["tsv-wifi-watchdog.service"]
 
 
 def log(msg):
@@ -117,7 +118,10 @@ def main():
     subprocess.run(["systemctl", "daemon-reload"], check=True)
     subprocess.run(["nmcli", "general", "reload", "conf"])  # NetworkManager defaults in conf.d
     keep_retrying_wifi()
-    subprocess.run(["systemctl", "restart", "tsv-agent.service", "kiosk.service"], check=True)
+    # Units added in later releases are enabled here, since the image build only enabled the old ones
+    subprocess.run(["systemctl", "enable", "--now", *ENABLE_UNITS])
+    subprocess.run(["systemctl", "restart", "tsv-agent.service", "kiosk.service", "tsv-wifi-watchdog.service"],
+                   check=True)
 
 
 if __name__ == "__main__":

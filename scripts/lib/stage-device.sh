@@ -68,4 +68,4 @@ chmod 600 /etc/tsv-agent.env
 
 printf '%s\n' "$TSV_VERSION" > /etc/tsv-version
 
-systemctl enable kiosk.service tsv-agent.service
+systemctl enable kiosk.service tsv-agent.service tsv-wifi-watchdog.service
