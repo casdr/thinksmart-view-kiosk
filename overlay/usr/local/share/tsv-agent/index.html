@@ -1,0 +1,439 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ThinkSmart View</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --card: #fff; --text: #1c1e21; --muted: #6b7280; --line: #e3e5e8;
+    --accent: #2563eb; --accent-text: #fff; --ok: #15803d; --bad: #b91c1c; --warn: #b45309;
+    color-scheme: light dark;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #111317; --card: #1b1e24; --text: #e6e8eb; --muted: #9aa1ab; --line: #2b3038;
+            --accent: #3b82f6; --ok: #4ade80; --bad: #f87171; --warn: #fbbf24; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text);
+         font: 15px/1.45 system-ui, -apple-system, "Segoe UI", sans-serif; }
+  .wrap { max-width: 1040px; margin: 0 auto; padding: 0 20px; }
+
+  header { padding: 22px 0 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; }
+  h1 { margin: 0; font-size: 22px; font-weight: 600; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .status { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; color: var(--muted); }
+  .dot::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%;
+                 margin-right: 6px; background: var(--muted); vertical-align: 1px; }
+  .dot.ok::before { background: var(--ok); } .dot.bad::before { background: var(--bad); }
+
+  nav { display: flex; gap: 4px; margin: 18px 0 20px; border-bottom: 1px solid var(--line); }
+  nav a { padding: 9px 14px; color: var(--muted); text-decoration: none; border-bottom: 2px solid transparent;
+          margin-bottom: -1px; font-weight: 500; }
+  nav a:hover { color: var(--text); }
+  nav a.active { color: var(--text); border-bottom-color: var(--accent); }
+  .tab { display: none; } .tab.active { display: grid; }
+
+  .grid { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 16px; padding-bottom: 32px; align-items: start; }
+  .control { grid-template-columns: minmax(0, 1.4fr) minmax(280px, 1fr); }
+  @media (max-width: 760px) { .control { grid-template-columns: 1fr; } }
+  .stackcol { display: grid; gap: 16px; }
+  section { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; }
+  h2 { margin: 0 0 12px; font-size: 15px; font-weight: 600; }
+
+  .row { display: flex; align-items: center; gap: 10px; margin: 10px 0; }
+  .row label { flex: 0 0 120px; color: var(--muted); font-size: 13px; }
+  .row > :not(label) { flex: 1; min-width: 0; }
+  .row.stack { flex-direction: column; align-items: stretch; gap: 6px; }
+  .row.stack label { flex: none; }
+  .row.switch { justify-content: space-between; }
+  .row.switch label { flex: 1; color: var(--text); font-size: 15px; }
+  .row.switch input { flex: 0 0 auto; }
+  input[type=text], input[type=number], input[type=password], select {
+    width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--bg); color: var(--text); font: inherit; }
+  input[type=range] { width: 100%; accent-color: var(--accent); }
+  input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
+  button { padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg);
+           color: var(--text); font: inherit; cursor: pointer; white-space: nowrap; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+  button.danger { color: var(--bad); }
+  button.icon { padding: 4px 9px; font-size: 13px; }
+  button:disabled { opacity: .5; cursor: default; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+  .inline { display: flex; gap: 8px; }
+
+  .shot { width: 100%; border-radius: 6px; border: 1px solid var(--line); background: #000; min-height: 160px; display: block; }
+  .shothead { display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; }
+  .shothead h2 { margin: 0; }
+  .page { color: var(--muted); font-size: 12px; margin-top: 8px; word-break: break-all; }
+
+  table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  td { padding: 5px 0; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { color: var(--muted); width: 42%; padding-right: 10px; }
+  td:last-child { font-variant-numeric: tabular-nums; word-break: break-all; }
+  tr:last-child td { border-bottom: 0; }
+  .update { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0;
+            border-bottom: 1px solid var(--line); }
+  .update:last-of-type { border-bottom: 0; }
+  .update .v { font-size: 13px; color: var(--muted); }
+  .update .new { color: var(--warn); font-weight: 600; }
+  .note { color: var(--muted); font-size: 12px; margin: 10px 0 0; }
+  code { font-size: 12px; }
+  pre { margin: 12px 0 0; height: 60vh; overflow: auto; padding: 10px; border-radius: 6px; background: var(--bg);
+        border: 1px solid var(--line); font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
+  .wide { grid-column: 1 / -1; }
+
+  #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 9px 16px; border-radius: 8px;
+           background: var(--text); color: var(--bg); font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+  #toast.show { opacity: .95; } #toast.err { background: var(--bad); color: #fff; }
+</style>
+</head>
+<body>
+<div class="wrap">
+<header>
+  <div>
+    <h1 id="name">ThinkSmart View</h1>
+    <div class="sub" id="sub"></div>
+  </div>
+  <div class="status" id="status"></div>
+</header>
+
+<nav>
+  <a href="#control" data-tab="control">Control</a>
+  <a href="#settings" data-tab="settings">Settings</a>
+  <a href="#system" data-tab="system">System</a>
+  <a href="#logs" data-tab="logs">Logs</a>
+</nav>
+
+<!-- Control: what you use day to day -->
+<div class="tab grid control" id="tab-control">
+  <section>
+    <div class="shothead">
+      <h2>Display</h2>
+      <button class="icon" id="shotbtn" title="Take a new screenshot">↻ Screenshot</button>
+    </div>
+    <img class="shot" id="shot" alt="Screenshot of the display">
+    <div class="page" id="page"></div>
+    <div class="buttons">
+      <button data-cmd="reload">Reload</button>
+      <button data-cmd="dashboard">Back to dashboard</button>
+    </div>
+  </section>
+
+  <div class="stackcol">
+    <section>
+      <h2>Screen</h2>
+      <div class="row switch"><label for="screen">Screen on</label><input type="checkbox" id="screen"></div>
+      <div class="row"><label for="brightness">Brightness <span id="bval"></span></label>
+        <input type="range" id="brightness" min="1" max="100"></div>
+    </section>
+    <section>
+      <h2>Show a page</h2>
+      <div class="inline"><input type="text" id="nav" spellcheck="false" placeholder="https://…"><button id="navgo">Open</button></div>
+      <p class="note">Shown until you press Back to dashboard.</p>
+    </section>
+  </div>
+</div>
+
+<!-- Settings: set once -->
+<div class="tab grid" id="tab-settings">
+  <section>
+    <h2>Display</h2>
+    <div class="row stack"><label for="url">Dashboard URL</label>
+      <div class="inline"><input type="text" id="url" spellcheck="false"><button class="primary" id="urlsave">Save</button></div></div>
+    <div class="row"><label for="rotation">Rotation</label>
+      <select id="rotation">
+        <option value="normal">Portrait</option>
+        <option value="90">Landscape (90°)</option>
+        <option value="180">Portrait, upside down</option>
+        <option value="270">Landscape (270°)</option>
+      </select></div>
+    <div class="row"><label for="timeout">Screen off after</label>
+      <input type="number" id="timeout" min="0" max="240" title="Minutes, 0 = never"></div>
+    <div class="row switch"><label for="wake">Wake on touch</label><input type="checkbox" id="wake"></div>
+    <div class="row"><label for="bootinfo">Info page</label>
+      <input type="number" id="bootinfo" min="0" max="300" title="Seconds at browser start, 0 = off"></div>
+    <div class="buttons"><button class="primary" id="settingsave">Apply</button></div>
+    <p class="note">Screen off after is in minutes, info page in seconds; 0 turns either off.</p>
+  </section>
+
+  <section>
+    <h2>Device</h2>
+    <div class="row"><label for="dname">Name</label><input type="text" id="dname" maxlength="64"></div>
+    <div class="row"><label for="did">ID</label><input type="text" id="did" maxlength="40" spellcheck="false"></div>
+    <div class="buttons"><button class="primary" id="devsave">Save</button></div>
+    <p class="note">The ID is part of every entity ID (<code>light.<span id="didex">…</span>_screen</code>).
+      A new ID replaces all entities in Home Assistant.</p>
+  </section>
+
+  <section>
+    <h2>Login</h2>
+    <div class="row"><label for="luser">Username</label><input type="text" id="luser" maxlength="32" spellcheck="false" autocomplete="off"></div>
+    <div class="row"><label for="lpass">Password</label><input type="password" id="lpass" autocomplete="new-password"></div>
+    <div class="buttons">
+      <button class="primary" id="loginsave">Save</button>
+      <button class="danger" id="loginoff">Turn off login</button>
+    </div>
+    <p class="note" id="loginnote"></p>
+  </section>
+
+  <section>
+    <h2>MQTT</h2>
+    <div class="row"><label for="mhost">Broker</label><input type="text" id="mhost" spellcheck="false" placeholder="192.168.1.10"></div>
+    <div class="row"><label for="mport">Port</label><input type="number" id="mport" min="1" max="65535"></div>
+    <div class="row"><label for="muser">Username</label><input type="text" id="muser" spellcheck="false" autocomplete="off"></div>
+    <div class="row"><label for="mpass">Password</label><input type="password" id="mpass" autocomplete="new-password"></div>
+    <div class="row"><label for="mprefix">Discovery prefix</label><input type="text" id="mprefix" spellcheck="false"></div>
+    <div class="buttons"><button class="primary" id="mqttsave">Test and save</button></div>
+    <p class="note">Only saved when the display can log in. Use an IP address.</p>
+  </section>
+</div>
+
+<!-- System: updates, health, restarts -->
+<div class="tab grid" id="tab-system">
+  <div class="stackcol">
+    <section>
+      <h2>Updates</h2>
+      <div class="update"><div><div>Kiosk software</div><div class="v" id="u-software"></div></div>
+        <button id="i-software" class="primary">Install</button></div>
+      <div class="update"><div><div>System packages</div><div class="v" id="u-system"></div></div>
+        <button id="i-system">Install</button></div>
+      <div class="buttons"><button data-cmd="check_updates">Check now</button></div>
+    </section>
+    <section>
+      <h2>Restart</h2>
+      <div class="buttons">
+        <button data-cmd="restart_browser" data-confirm="Restart the browser?">Restart browser</button>
+        <button class="danger" data-cmd="reboot" data-confirm="Reboot the display?">Reboot</button>
+      </div>
+    </section>
+  </div>
+  <section>
+    <h2>Diagnostics</h2>
+    <table id="diag"></table>
+  </section>
+</div>
+
+<!-- Logs -->
+<div class="tab grid" id="tab-logs">
+  <section class="wide">
+    <div class="inline">
+      <select id="logunit" style="max-width:260px">
+        <option value="agent">Agent</option>
+        <option value="browser">Browser</option>
+        <option value="wifi">Wi-Fi watchdog</option>
+        <option value="network">NetworkManager</option>
+        <option value="updates">Software updates</option>
+      </select>
+      <button id="logbtn">Load</button>
+    </div>
+    <pre id="log">Choose a log and press Load.</pre>
+  </section>
+</div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+let st = null, devDirty = false, mqttDirty = false, loginDirty = false;
+
+function toast(msg, err) {
+  const t = $("toast");
+  t.textContent = msg; t.className = "show" + (err ? " err" : "");
+  clearTimeout(toast.t); toast.t = setTimeout(() => t.className = "", 2500);
+}
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-TSV": "1" },
+                                  body: JSON.stringify(body) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    return true;
+  } catch (e) { toast(e.message, true); return false; }
+}
+const cmd = (topic, payload) => post("/api/command", { topic, payload: String(payload) });
+
+// ---- tabs ----
+function showTab() {
+  const name = (location.hash || "#control").slice(1);
+  const tab = $("tab-" + name) ? name : "control";
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + tab));
+  document.querySelectorAll("nav a").forEach(a => a.classList.toggle("active", a.dataset.tab === tab));
+  if (tab === "control") shot();
+  if (tab === "logs" && $("log").dataset.loaded !== "1") loadLog();
+}
+window.addEventListener("hashchange", showTab);
+
+// ---- rendering ----
+function fmtUptime(s) {
+  const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
+  return (d ? d + "d " : "") + (d || h ? h + "h " : "") + m + "m";
+}
+function fmtTime(iso) { return iso ? new Date(iso).toLocaleString() : "–"; }
+const editing = el => document.activeElement === el;
+
+function render(s) {
+  st = s;
+  document.title = s.name;
+  $("name").textContent = s.name;
+  $("sub").textContent = `${s.hostname} · ${s.version} · up ${fmtUptime(s.uptime)}`;
+
+  const mqttOk = s.mqtt.startsWith("connected");
+  const items = [
+    [mqttOk, mqttOk ? "MQTT" : "MQTT: " + s.mqtt],
+    [s.services.kiosk === "active", "Browser"],
+    [s.services["tsv-wifi-watchdog"] === "active", "Wi-Fi watchdog"],
+  ];
+  $("status").innerHTML = "";
+  for (const [ok, text] of items) {
+    const el = document.createElement("span");
+    el.className = "dot " + (ok ? "ok" : "bad"); el.textContent = text;
+    $("status").appendChild(el);
+  }
+
+  $("screen").checked = s.screen;
+  if (!editing($("brightness"))) { $("brightness").value = s.brightness; $("bval").textContent = s.brightness + "%"; }
+  $("page").textContent = s.sensors.page || "";
+
+  if (!editing($("url"))) $("url").value = s.url;
+  if (!editing($("rotation"))) $("rotation").value = s.rotation;
+  if (!editing($("timeout"))) $("timeout").value = s.timeout_min;
+  $("wake").checked = s.wake_on_touch;
+  if (!editing($("bootinfo"))) $("bootinfo").value = s.boot_info_seconds;
+  if (!devDirty) { $("dname").value = s.name; $("did").value = s.id; }
+  $("didex").textContent = s.id;
+  const l = s.login;
+  if (!loginDirty) $("luser").value = l.user;
+  $("lpass").placeholder = l.enabled ? "unchanged" : "min. 6 characters";
+  $("loginoff").hidden = !l.enabled;
+  $("loginnote").textContent = l.enabled
+    ? "This page asks for the username and password."
+    : "No login: anyone on your network can open this page.";
+  const m = s.mqtt_settings;
+  if (!mqttDirty)
+    for (const [id, v] of [["mhost", m.host], ["mport", m.port], ["muser", m.user], ["mprefix", m.prefix]]) $(id).value = v;
+  $("mpass").placeholder = m.password_set ? "unchanged" : "none";
+
+  for (const kind of ["software", "system"]) {
+    const u = s.updates[kind] || {}, el = $("u-" + kind), btn = $("i-" + kind);
+    const newer = u.latest_version && u.latest_version !== u.installed_version;
+    el.innerHTML = "";
+    el.append(u.installed_version ? "Installed " + u.installed_version : "Not checked yet");
+    if (newer) { const b = document.createElement("span"); b.className = "new"; b.textContent = " → " + u.latest_version; el.append(b); }
+    btn.disabled = !newer || u.in_progress;
+    btn.textContent = u.in_progress ? "Installing…" : "Install";
+  }
+
+  const x = s.sensors, unit = (v, u) => v == null ? "–" : v + u;
+  const rows = [
+    ["IP address", x.ip], ["MAC address", x.mac], ["Wi-Fi", x.ssid],
+    ["Signal", unit(x.wifi, " dBm")], ["Access point", x.bssid], ["Frequency", unit(x.freq, " MHz")],
+    ["Link speed", unit(x.rate, " Mbit/s")], ["CPU", unit(x.cpu, " %") + " · load " + (x.load ?? "–")],
+    ["Temperature", "CPU " + unit(x.temp, " °C") + " · GPU " + unit(x.gpu_temp, " °C")],
+    ["Free memory", unit(x.mem, " MB")], ["Free disk", unit(x.disk, " MB")],
+    ["Last boot", fmtTime(x.boot)], ["Browser started", fmtTime(x.browser)],
+    ["System", s.system], ["MQTT", s.mqtt],
+  ];
+  $("diag").innerHTML = "";
+  for (const [k, v] of rows) {
+    const tr = $("diag").insertRow();
+    tr.insertCell().textContent = k; tr.insertCell().textContent = v ?? "–";
+  }
+}
+
+async function refresh() {
+  try {
+    const r = await fetch("/api/state");
+    if (r.ok) render(await r.json());
+  } catch (e) { /* display rebooting or offline: keep the last state */ }
+}
+
+function shot() { $("shot").src = "/api/screenshot?t=" + Date.now(); }
+$("shot").onerror = () => $("shot").removeAttribute("src");
+
+async function loadLog() {
+  try {
+    const r = await fetch("/api/logs?unit=" + encodeURIComponent($("logunit").value));
+    $("log").textContent = r.ok ? (await r.text()) || "(empty)" : "Error " + r.status;
+    $("log").dataset.loaded = "1";
+    $("log").scrollTop = $("log").scrollHeight;
+  } catch (e) { $("log").textContent = e.message; }
+}
+
+// ---- control ----
+$("shotbtn").onclick = shot;
+$("screen").onchange = e => cmd("screen/set", e.target.checked ? "ON" : "OFF").then(refresh);
+$("brightness").oninput = e => $("bval").textContent = e.target.value + "%";
+$("brightness").onchange = e => cmd("brightness/set", e.target.value).then(refresh);
+$("navgo").onclick = () => $("nav").value.trim() && cmd("navigate", $("nav").value.trim()).then(ok => ok && setTimeout(shot, 3000));
+
+// ---- settings ----
+$("urlsave").onclick = () => cmd("url/set", $("url").value.trim()).then(ok => ok && toast("Dashboard URL saved"));
+$("wake").onchange = e => cmd("wake_on_touch/set", e.target.checked ? "ON" : "OFF");
+$("settingsave").onclick = async () => {
+  const rotChanged = st && $("rotation").value !== st.rotation;
+  if (rotChanged && !confirm("Change the rotation? The browser restarts.")) return;
+  if (!await cmd("timeout/set", $("timeout").value)) return;
+  const body = { boot_info_seconds: Number($("bootinfo").value) };
+  if (rotChanged) body.rotation = $("rotation").value;
+  if (await post("/api/settings", body)) { toast(rotChanged ? "Applied, browser restarting" : "Saved"); refresh(); }
+};
+for (const id of ["dname", "did"]) $(id).oninput = () => devDirty = true;
+$("devsave").onclick = async () => {
+  const name = $("dname").value.trim(), id = $("did").value.trim();
+  if (st && id !== st.id && !confirm(`Change the ID from "${st.id}" to "${id}"?\n\nAll entities get new entity IDs ` +
+      `(light.${id}_screen, …). Automations and dashboards that use the old ones stop working.`)) return;
+  if (await post("/api/device", { name, id })) { devDirty = false; toast("Saved. The agent restarts."); setTimeout(refresh, 5000); }
+};
+for (const id of ["luser", "lpass"]) $(id).oninput = () => loginDirty = true;
+$("loginsave").onclick = async () => {
+  if (await post("/api/login", { user: $("luser").value, password: $("lpass").value })) {
+    loginDirty = false; $("lpass").value = "";
+    toast("Login saved. Reload the page and log in."); setTimeout(() => location.reload(), 4000);
+  }
+};
+$("loginoff").onclick = async () => {
+  if (!confirm("Turn off the login? Anyone on your network can then open this page.")) return;
+  if (await post("/api/login", { disable: true })) { toast("Login turned off."); setTimeout(refresh, 5000); }
+};
+for (const id of ["mhost", "mport", "muser", "mpass", "mprefix"]) $(id).oninput = () => mqttDirty = true;
+$("mqttsave").onclick = async () => {
+  const b = $("mqttsave");
+  b.disabled = true; b.textContent = "Testing…";
+  const ok = await post("/api/mqtt", { host: $("mhost").value, port: Number($("mport").value), user: $("muser").value,
+                                       password: $("mpass").value, prefix: $("mprefix").value });
+  b.disabled = false; b.textContent = "Test and save";
+  if (ok) { mqttDirty = false; $("mpass").value = ""; toast("Connected, saved. The agent restarts."); setTimeout(refresh, 5000); }
+};
+
+// ---- system ----
+for (const kind of ["software", "system"]) {
+  $("i-" + kind).onclick = () => {
+    const msg = kind === "system"
+      ? "Upgrade all system packages and reboot? A kernel upgrade can leave the display unbootable."
+      : "Install the latest kiosk software? The agent and browser restart.";
+    if (confirm(msg)) cmd(`update/${kind}/install`, "install").then(ok => ok && toast("Installing…"));
+  };
+}
+document.querySelectorAll("[data-cmd]").forEach(b => b.onclick = async () => {
+  if (b.dataset.confirm && !confirm(b.dataset.confirm)) return;
+  if (await cmd("cmd", b.dataset.cmd)) {
+    toast(b.textContent + ": done");
+    if (["reload", "dashboard"].includes(b.dataset.cmd)) setTimeout(shot, 3000);
+    setTimeout(refresh, 1500);
+  }
+});
+
+// ---- logs ----
+$("logbtn").onclick = loadLog;
+$("logunit").onchange = loadLog;
+
+showTab();
+refresh();
+setInterval(refresh, 5000);
+</script>
+</body>
+</html>

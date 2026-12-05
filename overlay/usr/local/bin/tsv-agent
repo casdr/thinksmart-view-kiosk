@@ -12,6 +12,9 @@ Entities:
   sensor         diagnostics: Wi-Fi (signal, SSID, access point, frequency, link speed),
                  IP and MAC address, CPU (usage, load, temperature), GPU temperature,
                  free memory, free disk space, last boot, browser started
+Web interface on port $WEB_PORT (default 8080, 0 = off) with the same controls, plus
+screen rotation, info page duration, a screenshot and logs. Basic auth when $WEB_PASSWORD is set.
+
 Touching the screen while it is off turns it on (if wake on touch is enabled); that touch is
 not passed to the browser.
 
@@ -22,7 +25,10 @@ The browser is driven through Firefox's Marionette port on 127.0.0.1 (started wi
 --marionette by kiosk-browser). Publish a URL to tsv/<id>/navigate to show a page temporarily
 (e.g. a camera view); "Back to dashboard" returns to the configured URL.
 """
+import base64
 import fcntl
+import hmac
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timezone
 import glob
 import re
@@ -34,6 +40,7 @@ import struct
 import subprocess
 import threading
 import urllib.error
+import urllib.parse
 import urllib.request
 import time
 
@@ -522,14 +529,20 @@ if _mac:
     DEVICE["connections"] = [["mac", _mac]]
 
 
+discovery_topics = []  # every discovery config this agent publishes, so a device ID change can remove them
+
+
 def disc(component, key, cfg):
+    topic = f"{PREFIX}/{component}/tsv_{DEVICE_ID}/{key}/config"
+    if topic not in discovery_topics:
+        discovery_topics.append(topic)
     cfg.update({
         "unique_id": f"tsv_{DEVICE_ID}_{key}",
         "default_entity_id": f"{component}.{DEVICE_ID}_{key}",
         "availability_topic": f"{BASE}/status",
         "device": DEVICE,
     })
-    client.publish(f"{PREFIX}/{component}/tsv_{DEVICE_ID}/{key}/config", json.dumps(cfg), retain=True)
+    client.publish(topic, json.dumps(cfg), retain=True)
 
 
 def publish_discovery():
@@ -672,10 +685,13 @@ def on_connect(c, userdata, flags, rc, props=None):
     publish_all()
 
 
-def on_message(c, userdata, msg):
+COMMAND_TOPICS = {"screen/set", "brightness/set", "timeout/set", "wake_on_touch/set", "url/set", "navigate",
+                  "cmd", "update/software/install", "update/system/install"}
+
+
+def command(topic, payload):
+    """Apply a command from MQTT or the web interface. Raises ValueError on a bad value."""
     global screen_on, last_touch
-    payload = msg.payload.decode().strip()
-    topic = msg.topic[len(BASE) + 1:]
     with lock:
         if topic == "screen/set":
             screen_on = payload == "ON"
@@ -692,15 +708,17 @@ def on_message(c, userdata, msg):
         elif topic == "timeout/set":
             state["timeout_min"] = max(0, int(float(payload)))
             save_state()
-            c.publish(f"{BASE}/timeout/state", state["timeout_min"], retain=True)
+            client.publish(f"{BASE}/timeout/state", state["timeout_min"], retain=True)
         elif topic == "wake_on_touch/set":
             state["wake_on_touch"] = payload == "ON"
             save_state()
-            c.publish(f"{BASE}/wake_on_touch/state", payload, retain=True)
+            client.publish(f"{BASE}/wake_on_touch/state", "ON" if state["wake_on_touch"] else "OFF", retain=True)
         elif topic == "url/set":
+            if not re.match(r"^(https?|file)://", payload):
+                raise ValueError("URL must start with http://, https:// or file://")
             with open(URL_FILE, "w") as f:
                 f.write(payload + "\n")
-            c.publish(f"{BASE}/url/state", payload, retain=True)
+            client.publish(f"{BASE}/url/state", payload, retain=True)
             background(navigate, payload)
         elif topic == "navigate" and payload:
             background(navigate, payload)
@@ -715,12 +733,352 @@ def on_message(c, userdata, msg):
         elif topic == "cmd" and payload == "restart_browser":
             subprocess.run(["systemctl", "restart", "kiosk.service"])
         elif topic == "cmd" and payload == "reboot":
-            c.publish(f"{BASE}/status", "offline", retain=True)
+            client.publish(f"{BASE}/status", "offline", retain=True)
             subprocess.run(["systemctl", "reboot"])
+        else:
+            raise ValueError(f"unknown command {topic} {payload!r}")
+
+
+def on_message(c, userdata, msg):
+    try:
+        command(msg.topic[len(BASE) + 1:], msg.payload.decode().strip())
+    except Exception as e:
+        print(f"mqtt: {msg.topic}: {e}", flush=True)
 
 
 def background(fn, *args):
     threading.Thread(target=fn, args=args, daemon=True).start()
+
+
+# ---------- web interface ----------
+WEB_PORT = int(ENV.get("WEB_PORT", "8080") or 0)  # 0 = off
+WEB_USER = ENV.get("WEB_USER") or "admin"
+WEB_PASSWORD = ENV.get("WEB_PASSWORD", "")  # empty = no login
+WEB_INDEX = "/usr/local/share/tsv-agent/index.html"
+KIOSK_ENV = "/etc/kiosk/kiosk.env"
+ROTATIONS = ("normal", "90", "180", "270")
+LOG_UNITS = {"agent": "tsv-agent", "browser": "kiosk", "wifi": "tsv-wifi-watchdog",
+             "network": "NetworkManager", "updates": "tsv-update"}
+sensor_values = {}  # last values published to MQTT, refreshed every 60 s
+
+
+def kiosk_env():
+    env = {}
+    for line in (read(KIOSK_ENV, "") or "").splitlines():
+        key, sep, value = line.partition("=")
+        if sep:
+            env[key.strip()] = value.strip().strip("'\"")
+    return env
+
+
+def set_kiosk_env(key, value):
+    """Set KEY='value' in kiosk.env. Callers validate value (no quotes or newlines)."""
+    lines = [line for line in (read(KIOSK_ENV, "") or "").splitlines() if not line.startswith(f"{key}=")]
+    lines.append(f"{key}='{value}'")
+    tmp = KIOSK_ENV + ".new"
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.replace(tmp, KIOSK_ENV)
+
+
+AGENT_ENV = "/etc/tsv-agent.env"
+
+
+def set_agent_env(values):
+    """Update KEY=value lines in tsv-agent.env (systemd EnvironmentFile: the value runs to the end of the line)."""
+    lines = [line for line in (read(AGENT_ENV, "") or "").splitlines()
+             if line.partition("=")[0] not in values]
+    lines += [f"{k}={v}" for k, v in values.items()]
+    tmp = AGENT_ENV + ".new"
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(tmp, 0o600)  # holds the MQTT and web passwords
+    os.replace(tmp, AGENT_ENV)
+
+
+def mqtt_test(host, port, user, password):
+    """Connect to the broker once. Returns None when it accepts the login, else an error message."""
+    result = {}
+    try:
+        test = mqtt.Client(mqtt.CallbackAPIVersion.VERSION1, client_id=f"tsv-{DEVICE_ID}-test")
+    except AttributeError:
+        test = mqtt.Client(client_id=f"tsv-{DEVICE_ID}-test")
+    if user:
+        test.username_pw_set(user, password)
+    test.on_connect = lambda c, u, f, rc, p=None: result.setdefault("rc", rc)
+    try:
+        test.connect(host, port, keepalive=10)
+        deadline = time.monotonic() + 8
+        while "rc" not in result and time.monotonic() < deadline:
+            test.loop(timeout=0.5)
+    except Exception as e:
+        return f"cannot connect to {host}:{port}: {e}"
+    finally:
+        try:
+            test.disconnect()
+        except Exception:
+            pass
+    if "rc" not in result:
+        return f"no answer from {host}:{port}"
+    rc = result["rc"]
+    if rc != 0:
+        reasons = {4: "wrong username or password", 5: "not authorized"}
+        return f"broker refused the connection: {reasons.get(int(rc), f'code {rc}')}"
+    return None
+
+
+def web_mqtt(data):
+    """Save new MQTT settings and restart the agent. The password is kept when left empty."""
+    host = str(data.get("host", "")).strip()
+    user = str(data.get("user", "")).strip()
+    prefix = str(data.get("prefix", "") or "homeassistant").strip()
+    password = str(data.get("password") or "") or ENV.get("MQTT_PASSWORD", "")
+    if data.get("clear_password"):
+        password = ""
+    port = int(data.get("port") or 1883)
+    if not re.fullmatch(r"[A-Za-z0-9.\-:\[\]]+", host):
+        raise ValueError("enter the broker's IP address or host name")
+    if not 1 <= port <= 65535:
+        raise ValueError("port must be 1-65535")
+    if not re.fullmatch(r"[A-Za-z0-9_\-/]+", prefix):
+        raise ValueError("discovery prefix may only contain letters, digits, _ - /")
+    if any(c in user + password for c in "\r\n"):
+        raise ValueError("username and password cannot contain line breaks")
+    if not data.get("skip_test"):
+        error = mqtt_test(host, port, user, password)
+        if error:
+            raise ValueError(error)
+    set_agent_env({"MQTT_HOST": host, "MQTT_PORT": port, "MQTT_USER": user,
+                   "MQTT_PASSWORD": password, "MQTT_DISCOVERY_PREFIX": prefix})
+    print(f"web: MQTT settings changed to {host}:{port}, restarting", flush=True)
+    background(subprocess.run, ["systemctl", "restart", "tsv-agent.service"])
+
+
+def web_login(data):
+    """Set or remove the web interface login, then restart the agent. An empty password keeps the current one."""
+    if data.get("disable"):
+        set_agent_env({"WEB_PASSWORD": ""})
+        print("web: login turned off, restarting", flush=True)
+    else:
+        user = str(data.get("user", "")).strip() or "admin"
+        password = str(data.get("password") or "") or WEB_PASSWORD
+        if not re.fullmatch(r"[^\s:]{1,32}", user):
+            raise ValueError("username: 1-32 characters, no spaces or colons")
+        if not password:
+            raise ValueError("enter a password")
+        if len(password) < 6 or any(c in password for c in "\r\n"):
+            raise ValueError("password: at least 6 characters, no line breaks")
+        set_agent_env({"WEB_USER": user, "WEB_PASSWORD": password})
+        print(f"web: login set for {user!r}, restarting", flush=True)
+    background(subprocess.run, ["systemctl", "restart", "tsv-agent.service"])
+
+
+RETAINED_STATE = ["status", "screen/state", "brightness/state", "timeout/state", "wake_on_touch/state",
+                  "url/state", "touch", "update/software", "update/system"]
+
+
+def web_device(data):
+    """Rename the device and/or change its ID, then restart the agent.
+
+    A new ID gives every entity a new entity_id in Home Assistant, so the old discovery configs and
+    retained states are removed first; otherwise the old entities would stay behind as unavailable.
+    """
+    name = str(data.get("name", "")).strip()
+    new_id = str(data.get("id", "")).strip()
+    if not name or len(name) > 64 or any(c in name for c in "\r\n"):
+        raise ValueError("name must be 1-64 characters")
+    if not re.fullmatch(r"[a-z0-9_]{1,40}", new_id):
+        raise ValueError("ID may only contain lowercase letters, digits and _")
+    if name == DEVICE_NAME and new_id == DEVICE_ID:
+        return
+    if new_id != DEVICE_ID:
+        if not client.is_connected():
+            raise ValueError("MQTT is not connected, so the old entities cannot be removed; try again later")
+        msgs = [client.publish(t, "", qos=1, retain=True) for t in discovery_topics]
+        msgs += [client.publish(f"{BASE}/{t}", "", qos=1, retain=True) for t in RETAINED_STATE]
+        for m in msgs:
+            m.wait_for_publish(timeout=5)
+        print(f"web: removed {len(discovery_topics)} entities of {DEVICE_ID}", flush=True)
+    set_agent_env({"DEVICE_NAME": name, "DEVICE_ID": new_id})
+    print(f"web: device is now {name!r} ({new_id}), restarting", flush=True)
+    background(subprocess.run, ["systemctl", "restart", "tsv-agent.service"])
+
+
+def web_state():
+    env = kiosk_env()
+    return {
+        "id": DEVICE_ID, "name": DEVICE_NAME, "hostname": socket.gethostname(),
+        "version": installed_version(), "system": DEVICE["sw_version"],
+        "mqtt": read(STATUS_FILE, "unknown"),
+        "login": {"enabled": bool(WEB_PASSWORD), "user": WEB_USER},
+        "mqtt_settings": {"host": ENV.get("MQTT_HOST", ""), "port": int(ENV.get("MQTT_PORT") or 1883),
+                          "user": ENV.get("MQTT_USER", ""), "prefix": PREFIX,
+                          "password_set": bool(ENV.get("MQTT_PASSWORD"))},
+        "uptime": int(float((read("/proc/uptime", "0") or "0").split()[0])),
+        "screen": screen_on, "brightness": state["brightness"], "timeout_min": state["timeout_min"],
+        "wake_on_touch": state["wake_on_touch"], "touch": touch_active,
+        "url": read_url(), "rotation": env.get("ROTATION") or "normal",
+        "boot_info_seconds": int(env.get("BOOT_INFO_SECONDS") or 0),
+        "updates": {k: dict(v, in_progress=unit_active(UPDATE_UNITS[k])) for k, v in updates.items()},
+        "services": {u: run("systemctl", "is-active", u).strip() for u in ("kiosk", "tsv-wifi-watchdog")},
+        "sensors": sensor_values,
+    }
+
+
+def web_settings(data):
+    if "boot_info_seconds" in data:
+        secs = int(data["boot_info_seconds"])
+        if not 0 <= secs <= 300:
+            raise ValueError("info page seconds must be 0-300")
+        set_kiosk_env("BOOT_INFO_SECONDS", secs)
+    if "rotation" in data:
+        rot = str(data["rotation"])
+        if rot not in ROTATIONS:
+            raise ValueError("rotation must be normal, 90, 180 or 270")
+        subprocess.run(["/usr/local/bin/kiosk-rotation", rot], check=True, timeout=30)
+        background(subprocess.run, ["systemctl", "restart", "kiosk.service"])
+
+
+def web_logs(name):
+    unit = LOG_UNITS.get(name)
+    if not unit:
+        raise ValueError("unknown log")
+    out = run("journalctl", "-u", unit, "-n", "200", "--no-pager", "-o", "short-iso")
+    return "\n".join(line for line in out.splitlines() if not re.search(r"psk|password", line, re.I))
+
+
+def screenshot():
+    r = browser.call("WebDriver:TakeScreenshot", {"full": False})
+    value = r.get("value") if isinstance(r, dict) else None
+    return base64.b64decode(value) if value else None
+
+
+class WebHandler(BaseHTTPRequestHandler):
+    server_version = "tsv-agent"
+
+    def log_message(self, fmt, *args):
+        pass
+
+    def authorized(self):
+        if not WEB_PASSWORD:
+            return True
+        header = self.headers.get("Authorization", "")
+        if header.startswith("Basic "):
+            try:
+                user, _, pw = base64.b64decode(header[6:]).decode().partition(":")
+            except Exception:
+                return False
+            return hmac.compare_digest(user.encode(), WEB_USER.encode()) & \
+                hmac.compare_digest(pw.encode(), WEB_PASSWORD.encode())
+        return False
+
+    def reply(self, code, body=b"", ctype="application/json"):
+        if isinstance(body, (dict, list)):
+            body = json.dumps(body).encode()
+        elif isinstance(body, str):
+            body = body.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Frame-Options", "DENY")
+        if code == 401:
+            self.send_header("WWW-Authenticate", f'Basic realm="{DEVICE_NAME}"')
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if not self.authorized():
+            return self.reply(401, {"error": "login required"})
+        path, _, query = self.path.partition("?")
+        try:
+            if path == "/":
+                with open(WEB_INDEX, "rb") as f:
+                    return self.reply(200, f.read(), "text/html; charset=utf-8")
+            if path == "/api/state":
+                return self.reply(200, web_state())
+            if path == "/api/logs":
+                name = urllib.parse.parse_qs(query).get("unit", ["agent"])[0]
+                return self.reply(200, web_logs(name), "text/plain; charset=utf-8")
+            if path == "/api/screenshot":
+                png = screenshot()
+                return self.reply(200, png, "image/png") if png else self.reply(503, {"error": "no browser"})
+            self.reply(404, {"error": "not found"})
+        except ValueError as e:
+            self.reply(400, {"error": str(e)})
+        except Exception as e:
+            print(f"web: GET {path}: {e}", flush=True)
+            self.reply(500, {"error": str(e)})
+
+    def do_POST(self):
+        if not self.authorized():
+            return self.reply(401, {"error": "login required"})
+        # A custom header cannot be sent cross-site without a CORS preflight, which is never answered.
+        if self.headers.get("X-TSV") != "1":
+            return self.reply(403, {"error": "missing X-TSV header"})
+        length = int(self.headers.get("Content-Length") or 0)
+        if length > 65536:
+            return self.reply(413, {"error": "too large"})
+        try:
+            data = json.loads(self.rfile.read(length) or b"{}")
+            if self.path == "/api/command":
+                topic, payload = str(data.get("topic", "")), str(data.get("payload", "")).strip()
+                if topic not in COMMAND_TOPICS:
+                    raise ValueError("unknown command")
+                if topic == "cmd" and payload in ("reboot", "restart_browser"):
+                    background(command, topic, payload)  # reply before the service or device goes away
+                else:
+                    command(topic, payload)
+            elif self.path == "/api/settings":
+                web_settings(data)
+            elif self.path == "/api/mqtt":
+                web_mqtt(data)
+            elif self.path == "/api/device":
+                web_device(data)
+            elif self.path == "/api/login":
+                web_login(data)
+            else:
+                return self.reply(404, {"error": "not found"})
+            self.reply(200, {"ok": True})
+        except (ValueError, TypeError, json.JSONDecodeError) as e:
+            self.reply(400, {"error": str(e)})
+        except Exception as e:
+            print(f"web: POST {self.path}: {e}", flush=True)
+            self.reply(500, {"error": str(e)})
+
+
+WEB_FIREWALL = "/etc/nftables.d/60_tsv-web.nft"
+
+
+def web_firewall():
+    """Open WEB_PORT in Nura's firewall (input policy drop), or close it when the web interface is off."""
+    want = ("table inet filter {\n\tchain input {\n"
+            f'\t\ttcp dport {WEB_PORT} accept comment "tsv-agent web interface"\n\t}}\n}}\n') if WEB_PORT else None
+    have = read(WEB_FIREWALL)  # stripped, None when missing
+    if (want is not None and have == want.strip()) or (want is None and have is None):
+        return  # already as wanted
+    try:
+        if want:
+            os.makedirs(os.path.dirname(WEB_FIREWALL), exist_ok=True)
+            with open(WEB_FIREWALL, "w") as f:
+                f.write(want)
+        else:
+            os.remove(WEB_FIREWALL)
+        subprocess.run(["systemctl", "reload", "nftables.service"], timeout=30)
+        print(f"web: firewall {'opened for port ' + str(WEB_PORT) if want else 'rule removed'}", flush=True)
+    except OSError as e:
+        print(f"web: firewall: {e}", flush=True)
+
+
+def web_serve():
+    try:
+        server = ThreadingHTTPServer(("", WEB_PORT), WebHandler)
+    except OSError as e:
+        print(f"web: cannot listen on port {WEB_PORT}: {e}", flush=True)
+        return
+    server.daemon_threads = True
+    print(f"web: listening on port {WEB_PORT}" + (" (login required)" if WEB_PASSWORD else ""), flush=True)
+    server.serve_forever()
 
 
 client.on_connect = on_connect
@@ -734,6 +1092,9 @@ def main():
     apply_screen()
     threading.Thread(target=touch_loop, daemon=True).start()
     threading.Thread(target=buttons_loop, daemon=True).start()
+    web_firewall()
+    if WEB_PORT:
+        threading.Thread(target=web_serve, daemon=True).start()
     client.connect_async(ENV["MQTT_HOST"], int(ENV.get("MQTT_PORT", 1883)), keepalive=30)
     client.loop_start()
     last_sensors = 0.0
@@ -756,7 +1117,8 @@ def main():
         if now - last_sensors > 60:
             last_sensors = now
             try:
-                client.publish(f"{BASE}/sensors", json.dumps(collect_sensors()))
+                sensor_values.update(collect_sensors())
+                client.publish(f"{BASE}/sensors", json.dumps(sensor_values))
             except Exception as e:
                 print(f"sensors: {e}", flush=True)
         time.sleep(1)

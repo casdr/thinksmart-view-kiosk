@@ -40,7 +40,8 @@ set +a
 : "${MQTT_PORT:=1883}" "${MQTT_DISCOVERY_PREFIX:=homeassistant}" "${ROTATION:=90}" \
   "${TIMEZONE:=Europe/Amsterdam}" "${ADMIN_USER:=admin}" "${ADMIN_PASSWORD:=}" \
   "${MQTT_USER:=}" "${MQTT_PASSWORD:=}" "${WIFI_MAC:=}" "${BOOT_INFO_SECONDS:=15}" \
-  "${UPDATE_REPO=casdr/thinksmart-view-kiosk}"   # empty = no update checks
+  "${UPDATE_REPO=casdr/thinksmart-view-kiosk}" \
+  "${WEB_PORT:=8080}" "${WEB_USER:=admin}" "${WEB_PASSWORD:=}"   # UPDATE_REPO empty = no update checks
 # shellcheck disable=SC2034  # exported below via DEVICE_VARS
 TSV_VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
 missing=()
@@ -54,7 +55,7 @@ SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
 SSH_PUBKEY="$(cat "$SSH_PUBKEY_FILE")"
 DEVICE_VARS=(SSH_PUBKEY WIFI_SSID WIFI_PSK WIFI_MAC ADMIN_USER ADMIN_PASSWORD MQTT_HOST MQTT_PORT
              MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_PREFIX ROTATION TIMEZONE DEVICE_ID DEVICE_NAME
-             HOSTNAME KIOSK_URL BOOT_INFO_SECONDS UPDATE_REPO TSV_VERSION)
+             HOSTNAME KIOSK_URL BOOT_INFO_SECONDS UPDATE_REPO TSV_VERSION WEB_PORT WEB_USER WEB_PASSWORD)
 export "${DEVICE_VARS[@]}" PACKAGES
 
 clone() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }

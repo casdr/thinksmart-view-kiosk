@@ -42,27 +42,15 @@ printf "KIOSK_URL='%s'\nROTATION='%s'\nBOOT_INFO_SECONDS='%s'\n" "$KIOSK_URL" "$
   > /etc/kiosk/kiosk.env
 printf '%s\n' "$KIOSK_URL" > /etc/kiosk/url
 
-# Touchscreen: cage rotates the output but not touch input, so rotate touch via libinput.
-# (verified on the ThinkSmart View with ROTATION=90)
-case "$ROTATION" in
-  90)  TOUCH_MATRIX="0 -1 1 1 0 0" ;;
-  180) TOUCH_MATRIX="-1 0 1 0 -1 1" ;;
-  270) TOUCH_MATRIX="0 1 0 -1 0 1" ;;
-  *)   TOUCH_MATRIX="" ;;
-esac
-mkdir -p /etc/udev/rules.d
-if [ -n "$TOUCH_MATRIX" ]; then
-  printf 'ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="%s"\n' "$TOUCH_MATRIX" \
-    > /etc/udev/rules.d/99-touch-rotation.rules
-else
-  rm -f /etc/udev/rules.d/99-touch-rotation.rules
-fi
+# Rotation: touch calibration (udev) for cage's rotated output
+/usr/local/bin/kiosk-rotation "$ROTATION"
 
 # HA agent (systemd EnvironmentFile: no quoting needed, value runs to end of line)
 {
   printf 'DEVICE_ID=%s\nDEVICE_NAME=%s\nKIOSK_URL=%s\n' "$DEVICE_ID" "$DEVICE_NAME" "$KIOSK_URL"
   printf 'MQTT_HOST=%s\nMQTT_PORT=%s\nMQTT_USER=%s\nMQTT_PASSWORD=%s\n' "$MQTT_HOST" "$MQTT_PORT" "$MQTT_USER" "$MQTT_PASSWORD"
   printf 'MQTT_DISCOVERY_PREFIX=%s\nUPDATE_REPO=%s\n' "$MQTT_DISCOVERY_PREFIX" "$UPDATE_REPO"
+  printf 'WEB_PORT=%s\nWEB_USER=%s\nWEB_PASSWORD=%s\n' "$WEB_PORT" "$WEB_USER" "$WEB_PASSWORD"
 } > /etc/tsv-agent.env
 chmod 600 /etc/tsv-agent.env
 

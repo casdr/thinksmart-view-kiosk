@@ -7,6 +7,7 @@ Turn a Lenovo ThinkSmart View (CD-18781Y) into a Home Assistant wall display run
 - Wi-Fi, SSH key and hostname configured before first boot
 - `tsv-agent`: a small MQTT agent that shows up in Home Assistant via MQTT discovery
 - A Wi-Fi watchdog (`tsv-wifi-watchdog`): when the gateway stops answering it restarts the connection after 1 minute, reloads the Wi-Fi driver after 5 minutes and reboots after 15 minutes (only when the display has been up for more than an hour). Check it with `journalctl -u tsv-wifi-watchdog`.
+- A web interface on each display (`http://<display>:8080`) with optional login
 - An info page at every browser start (hostname, IP, MAC, Wi-Fi, MQTT status) for `BOOT_INFO_SECONDS`. Tap to skip it.
 
 ## Home Assistant entities
@@ -51,6 +52,30 @@ Hold **volume up and volume down together** on the device itself:
 
 - 3 seconds, then release: restart the browser
 - 10 seconds: reboot
+
+## Web interface
+
+Every display serves a page at `http://<display>:8080` with the same controls as Home Assistant, plus a few that otherwise need SSH:
+
+- screen on/off, brightness, screen off after, wake on touch
+- a screenshot of what the browser shows, reload, back to dashboard, restart browser
+- dashboard URL, and a page to show right now
+- screen rotation and info page duration
+- a login for the page itself
+- device name and ID (a new ID removes the old entities and creates new ones)
+- MQTT broker, login and discovery prefix (tested before they are saved)
+- both updates, diagnostics, reboot
+- logs of the agent, browser, Wi-Fi watchdog, NetworkManager and software updates
+
+It works without Home Assistant or MQTT, so you can use it when those are down. Settings in `config.env` or the device file:
+
+| Variable | Default | |
+|---|---|---|
+| `WEB_PORT` | `8080` | `0` turns the web interface off |
+| `WEB_USER` | `admin` | |
+| `WEB_PASSWORD` | empty | Empty means no login: anyone on your network can control the display and read its logs |
+
+On a display that is already installed, add these lines to `/etc/tsv-agent.env` and run `systemctl restart tsv-agent`.
 
 ## Requirements
 
@@ -135,7 +160,7 @@ Set `WIFI_MAC` in the device file so the display keeps a stable MAC address, and
 
 ## Screen rotation
 
-The panel is natively portrait. `ROTATION` rotates the output with `wlr-randr`. cage does not rotate touch input, so `02-prepare-image.sh` adds a udev rule that sets a libinput calibration matrix to match. The matrix for `90` was tested on the device; the ones for `180` and `270` follow from it.
+The panel is natively portrait. `ROTATION` rotates the output with `wlr-randr`. cage does not rotate touch input, so `kiosk-rotation` adds a udev rule that sets a libinput calibration matrix to match. Change the rotation of an installed display in the web interface, or with `kiosk-rotation 90 && systemctl restart kiosk`. The matrix for `90` was tested on the device; the ones for `180` and `270` follow from it.
 
 ## Why lk2nd must be signed
 
