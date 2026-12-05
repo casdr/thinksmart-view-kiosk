@@ -12,14 +12,5 @@ mkdir -p "$HOME/.local/share/squeekboard/keyboards"
 cp -f /etc/kiosk/squeekboard/us.yaml "$HOME/.local/share/squeekboard/keyboards/us.yaml"
 squeekboard &
 
-# Firefox --kiosk makes its window fullscreen, and sway hides the keyboard behind
-# fullscreen windows. Undo it whenever it happens: without borders or bars the
-# window fills the screen anyway, and it shrinks to make room for the keyboard.
-swaymsg -r -m -t subscribe '["window"]' | while read -r ev; do
-  case "$ev" in
-    '{ "change": "fullscreen_mode",'*) swaymsg 'fullscreen disable' >/dev/null ;;
-  esac
-done &
-
 /usr/local/bin/kiosk-browser
 swaymsg exit

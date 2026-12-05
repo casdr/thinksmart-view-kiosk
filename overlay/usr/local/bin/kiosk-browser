@@ -19,10 +19,15 @@ export MOZ_USE_XINPUT2=1
 PROFILE="$HOME/.kiosk-profile"
 mkdir -p "$PROFILE"
 cp -f /etc/kiosk/user.js "$PROFILE/user.js"
+mkdir -p "$PROFILE/chrome"
+cp -f /etc/kiosk/userChrome.css "$PROFILE/chrome/userChrome.css"
 
 START="$URL"
 if [ "$BOOT_INFO_SECONDS" -gt 0 ] 2>/dev/null; then
   /usr/local/bin/kiosk-info "$URL" "$BOOT_INFO_SECONDS" > "$HOME/boot-info.html" \
     && START="file://$HOME/boot-info.html"
 fi
-exec firefox-esr --kiosk --marionette --profile "$PROFILE" "$START"
+# No --kiosk: it makes the window fullscreen, and sway hides the on-screen keyboard behind
+# fullscreen windows. Without borders or bars the window fills the screen anyway, and it
+# shrinks for the keyboard. userChrome.css hides the browser UI.
+exec firefox-esr --marionette --profile "$PROFILE" "$START"

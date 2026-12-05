@@ -1,0 +1,13 @@
+/* Kiosk: Firefox runs as a normal window (not --kiosk, whose fullscreen hides the on-screen
+   keyboard), so the browser UI is hidden here instead. Copied into the profile by kiosk-browser. */
+#navigator-toolbox,
+#sidebar-box,
+#sidebar-main,
+#contentAreaContextMenu,
+#tabContextMenu,
+#toolbar-context-menu,
+#PopupAutoComplete,
+#notification-popup,
+#identity-popup {
+  display: none !important;
+}

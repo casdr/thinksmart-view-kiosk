@@ -16,6 +16,10 @@ user_pref("browser.gesture.pinch.out", "");
 user_pref("ui.popup.disable_autohide", false);
 user_pref("signon.rememberSignons", false);
 user_pref("app.update.enabled", false);
+// The browser UI is hidden by userChrome.css instead of --kiosk (see kiosk-browser)
+user_pref("toolkit.legacyUserProfileCustomizations.stylesheets", true);
+user_pref("browser.tabs.warnOnClose", false);
+user_pref("browser.tabs.inTitlebar", 0);
 // GPU (WebRender on Mesa freedreno, Adreno 506) shows stale frames and flickers, under cage and under sway.
 // Software WebRender is smooth enough for dashboards on this device.
 user_pref("gfx.webrender.software", true);
