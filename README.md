@@ -29,6 +29,8 @@ Turn a Lenovo ThinkSmart View (CD-18781Y) into a Home Assistant wall display run
 | `sensor.<id>_memory_free`, `_disk_free` | Free memory and disk space |
 | `sensor.<id>_last_boot`, `_browser_started` | When the device booted and the browser last started |
 
+<img src="docs/ha-device.png" alt="The device page in Home Assistant: Device info, Controls, Sensors, Configuration and Diagnostic cards" width="720">
+
 ### Show a page temporarily
 
 Publish a URL to `tsv/<id>/navigate` to show another page, for example a camera view when the doorbell rings. The "Back to dashboard" button (or a later automation step) returns to the dashboard URL:
