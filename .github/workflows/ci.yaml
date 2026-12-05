@@ -36,6 +36,7 @@ jobs:
           shellcheck --severity=warning
           scripts/*.sh scripts/lib/*.sh
           overlay/usr/local/bin/kiosk-browser overlay/usr/local/bin/kiosk-info
+          overlay/usr/local/bin/kiosk-session overlay/usr/local/bin/kiosk-rotation
 
       - name: Python scripts (ruff)
         run: uvx ruff check --select E,F,W,B --line-length 120 ${PYTHON_SCRIPTS}

@@ -1,2 +1,2 @@
 # Extra packages on top of the Nura image (installed at build time and by tsv-update)
-cage wlr-randr iw py3-paho-mqtt font-noto font-noto-emoji
+sway squeekboard iw py3-paho-mqtt font-noto font-noto-emoji

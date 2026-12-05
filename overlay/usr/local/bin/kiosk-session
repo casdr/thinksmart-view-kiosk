@@ -1,0 +1,25 @@
+#!/bin/sh
+# Runs inside sway as user "kiosk": on-screen keyboard plus the browser.
+# Quits sway when the browser exits, so kiosk.service restarts the whole session.
+
+# squeekboard only shows itself when the screen keyboard is enabled
+gsettings set org.gnome.desktop.a11y.applications screen-keyboard-enabled true
+# A bit lower than squeekboard's default, which is sized for phones
+gsettings set sm.puri.Squeekboard scale-in-vertical-screen-orientation 0.75
+gsettings set sm.puri.Squeekboard scale-in-horizontal-screen-orientation 0.75
+# A layout whose keys go through the virtual keyboard: Firefox crashes on text from the input method
+mkdir -p "$HOME/.local/share/squeekboard/keyboards"
+cp -f /etc/kiosk/squeekboard/us.yaml "$HOME/.local/share/squeekboard/keyboards/us.yaml"
+squeekboard &
+
+# Firefox --kiosk makes its window fullscreen, and sway hides the keyboard behind
+# fullscreen windows. Undo it whenever it happens: without borders or bars the
+# window fills the screen anyway, and it shrinks to make room for the keyboard.
+swaymsg -r -m -t subscribe '["window"]' | while read -r ev; do
+  case "$ev" in
+    '{ "change": "fullscreen_mode",'*) swaymsg 'fullscreen disable' >/dev/null ;;
+  esac
+done &
+
+/usr/local/bin/kiosk-browser
+swaymsg exit

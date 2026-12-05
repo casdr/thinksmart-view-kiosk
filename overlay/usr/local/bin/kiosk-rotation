@@ -1,23 +1,23 @@
 #!/bin/sh
-# Sets the screen rotation: touch calibration (udev rule) and ROTATION in /etc/kiosk/kiosk.env.
+# Sets the screen rotation: ROTATION in /etc/kiosk/kiosk.env.
 # Usage: kiosk-rotation normal|90|180|270   (restart kiosk.service afterwards)
-# cage rotates the output but not touch input, so touch is rotated via libinput.
+# sway rotates touch input together with the output, so no touch calibration is needed.
+# The udev calibration rule that the cage kiosk used is removed.
 set -eu
 ROT="${1:?usage: kiosk-rotation normal|90|180|270}"
 case "$ROT" in
-  normal) MATRIX="" ;;
-  90)  MATRIX="0 -1 1 1 0 0" ;;   # verified on the ThinkSmart View
-  180) MATRIX="-1 0 1 0 -1 1" ;;
-  270) MATRIX="0 1 0 -1 0 1" ;;
+  normal|90|180|270) ;;
   *) echo "invalid rotation: $ROT (use normal, 90, 180 or 270)" >&2; exit 1 ;;
 esac
 
 RULE=/etc/udev/rules.d/99-touch-rotation.rules
-mkdir -p /etc/udev/rules.d
-if [ -n "$MATRIX" ]; then
-  printf 'ENV{ID_INPUT_TOUCHSCREEN}=="1", ENV{LIBINPUT_CALIBRATION_MATRIX}="%s"\n' "$MATRIX" > "$RULE"
-else
+if [ -f "$RULE" ]; then
   rm -f "$RULE"
+  # Apply on a running system (skipped in the image build chroot)
+  if [ -S /run/udev/control ]; then
+    udevadm control --reload || true
+    udevadm trigger --subsystem-match=input --action=change || true
+  fi
 fi
 
 ENV_FILE=/etc/kiosk/kiosk.env
@@ -27,10 +27,4 @@ if [ -f "$ENV_FILE" ]; then
   else
     echo "ROTATION='$ROT'" >> "$ENV_FILE"
   fi
-fi
-
-# Apply the rule on a running system (skipped in the image build chroot)
-if [ -S /run/udev/control ]; then
-  udevadm control --reload || true
-  udevadm trigger --subsystem-match=input --action=change || true
 fi

@@ -16,6 +16,6 @@ user_pref("browser.gesture.pinch.out", "");
 user_pref("ui.popup.disable_autohide", false);
 user_pref("signon.rememberSignons", false);
 user_pref("app.update.enabled", false);
-// GPU (WebRender on Mesa freedreno, Adreno 506) shows stale frames and flickers under cage.
+// GPU (WebRender on Mesa freedreno, Adreno 506) shows stale frames and flickers under cage (not retested under sway).
 // Software WebRender is smooth enough for dashboards on this device.
 user_pref("gfx.webrender.software", true);

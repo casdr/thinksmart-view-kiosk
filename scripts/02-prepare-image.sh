@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Prepares the Nura image for one display: Wi-Fi, SSH, kiosk (cage + Firefox) and the HA agent.
+# Prepares the Nura image for one display: Wi-Fi, SSH, kiosk (sway + Firefox) and the HA agent.
 #
 # Usage: scripts/02-prepare-image.sh <device> [extra.env ...]
 #   Loads, in this order (later overrides earlier):

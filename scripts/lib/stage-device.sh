@@ -42,7 +42,7 @@ printf "KIOSK_URL='%s'\nROTATION='%s'\nBOOT_INFO_SECONDS='%s'\n" "$KIOSK_URL" "$
   > /etc/kiosk/kiosk.env
 printf '%s\n' "$KIOSK_URL" > /etc/kiosk/url
 
-# Rotation: touch calibration (udev) for cage's rotated output
+# Rotation: sway rotates the output and touch input from ROTATION in kiosk.env
 /usr/local/bin/kiosk-rotation "$ROTATION"
 
 # HA agent (systemd EnvironmentFile: no quoting needed, value runs to end of line)

@@ -1,13 +1,15 @@
 #!/bin/sh
-# Runs inside cage as user "kiosk".
+# Runs inside sway as user "kiosk" (started by kiosk-session).
 . /etc/kiosk/kiosk.env
-: "${BOOT_INFO_SECONDS:=15}"
+: "${BOOT_INFO_SECONDS:=15}" "${ROTATION:=normal}"
 
-if [ -n "$ROTATION" ] && [ "$ROTATION" != "normal" ]; then
-  for o in $(wlr-randr | awk '/^[^ ]/{print $1}'); do
-    wlr-randr --output "$o" --transform "$ROTATION"
-  done
-fi
+# ROTATION is counter-clockwise (as wlr-randr and the cage kiosk used it); sway rotates clockwise
+case "$ROTATION" in
+  90) TRANSFORM=270 ;;
+  270) TRANSFORM=90 ;;
+  *) TRANSFORM="$ROTATION" ;;
+esac
+swaymsg output '*' transform "$TRANSFORM" >/dev/null
 
 URL="$(cat /etc/kiosk/url 2>/dev/null)"
 [ -n "$URL" ] || URL="$KIOSK_URL"

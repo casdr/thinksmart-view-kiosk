@@ -18,7 +18,7 @@ HOST="${2:-${DEVICE_HOST:-$HOSTNAME}}"
 USER_AT="${ADMIN_USER:-admin}@$HOST"
 VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
 read -ra EXTRA <<< "${SSH_OPTS:-}"   # e.g. SSH_OPTS="-o StrictHostKeyChecking=accept-new"
-SSH=(ssh -o ConnectTimeout=10 "${EXTRA[@]}" "$USER_AT")
+SSH=(ssh -o ConnectTimeout=10 ${EXTRA[@]+"${EXTRA[@]}"} "$USER_AT")   # empty array is "unbound" in bash 3.2
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 COPYFILE_DISABLE=1 tar -czf "$TMP/update.tar.gz" -C "$ROOT" --exclude .DS_Store --exclude "._*" --exclude __pycache__ overlay packages.txt

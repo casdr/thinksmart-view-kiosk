@@ -3,7 +3,8 @@
 Turn a Lenovo ThinkSmart View (CD-18781Y) into a Home Assistant wall display running mainline Linux instead of Android.
 
 - [Nura](https://nura.eco) (formerly postmarketOS) with a mainline kernel
-- Kiosk: [cage](https://github.com/cage-kiosk/cage) + Firefox ESR, no desktop shell
+- Kiosk: [sway](https://swaywm.org) + Firefox ESR, no desktop shell
+- On-screen keyboard ([squeekboard](https://gitlab.gnome.org/World/Phosh/squeekboard)): it opens when you tap a text field and closes when you leave it. The page shrinks to make room. The layout is US English. Its keys are sent as key presses, because Firefox ESR crashes on text that the keyboard sends through the Wayland input method.
 - Wi-Fi, SSH key and hostname configured before first boot
 - `tsv-agent`: a small MQTT agent that shows up in Home Assistant via MQTT discovery
 - A Wi-Fi watchdog (`tsv-wifi-watchdog`): when the gateway stops answering it restarts the connection after 1 minute, reloads the Wi-Fi driver after 5 minutes and reboots after 15 minutes (only when the display has been up for more than an hour). Check it with `journalctl -u tsv-wifi-watchdog`.
@@ -165,7 +166,7 @@ Set `WIFI_MAC` in the device file so the display keeps a stable MAC address, and
 
 ## Screen rotation
 
-The panel is natively portrait. `ROTATION` rotates the output with `wlr-randr`. cage does not rotate touch input, so `kiosk-rotation` adds a udev rule that sets a libinput calibration matrix to match. Change the rotation of an installed display in the web interface, or with `kiosk-rotation 90 && systemctl restart kiosk`. The matrix for `90` was tested on the device; the ones for `180` and `270` follow from it.
+The panel is natively portrait. `ROTATION` rotates the output in sway, and sway rotates touch input with it. Change the rotation of an installed display in the web interface, or with `kiosk-rotation 90 && systemctl restart kiosk`.
 
 ## Why lk2nd must be signed
 
@@ -187,7 +188,7 @@ Hardware support status is taken from the Nura wiki:
 - The speaker does not work: the TAS5782M amplifier driver is a work in progress. So there is no TTS or media playback.
 - The camera and the ambient light sensor are not supported.
 - Bluetooth works for HID devices, but not for audio.
-- Firefox with GPU WebRender on freedreno flickers and shows stale frames under cage, so the kiosk uses software WebRender (`overlay/etc/kiosk/user.js`). An idle dashboard leaves the CPU above 90% idle.
+- Firefox with GPU WebRender on freedreno flickered and showed stale frames under cage, so the kiosk uses software WebRender (`overlay/etc/kiosk/user.js`). An idle dashboard leaves the CPU above 90% idle.
 
 ## Credits
 

@@ -1,0 +1,398 @@
+# squeekboard layout (based on its us.yaml) in which every key sends a keysym through the
+# virtual keyboard. Firefox ESR crashes on text that squeekboard commits through the input method.
+# Installed as ~/.local/share/squeekboard/keyboards/us.yaml by kiosk-session.
+---
+outlines:
+    default:       { width: 35.657, height: 52 }
+    change-view:   { width: 53.485, height: 52 }
+    change-view-2: { width: 62.399, height: 52 }
+    large:         { width: 44.571, height: 52 }
+    spaceline:     { width: 142.63, height: 52 }
+    special:       { width: 44.571, height: 52 }
+    special-2:     { width: 53.485, height: 52 }
+    special-3:     { width: 62.399, height: 52 }
+
+views:
+    base:
+        - "q w e r t y u i o p"
+        - "a s d f g h j k l"
+        - "show_upper z x c v b n m BackSpace"
+        - "show_numbers space . Return"
+    upper:
+        - "Q W E R T Y U I O P"
+        - "A S D F G H J K L"
+        - "show_upper Z X C V B N M BackSpace"
+        - "show_numbers space . Return"
+    numbers:
+        - "1 2 3 4 5 6 7 8 9 0"
+        - "@ # $ % & - _ + ( )"
+        - "show_symbols , \" ' : ; ! ? BackSpace"
+        - "show_letters space . Return"
+    symbols:
+        - "~ ` | · √ π τ ÷ × ¶"
+        - "© ® £ € ¥ ^ ° * { }"
+        - "show_numbers_from_symbols \\ / < > = [ ] BackSpace"
+        - "show_letters space . Return"
+
+buttons:
+    show_upper:
+        action:
+            locking:
+                lock_view: "upper"
+                unlock_view: "base"
+        outline: "change-view"
+        icon: "key-shift"
+    BackSpace:
+        outline: "special-2"
+        icon: "edit-clear-symbolic"
+        keysym: "BackSpace"
+    show_numbers:
+        action:
+            set_view: "numbers"
+        outline: "change-view-2"
+        label: "123"
+    show_numbers_from_symbols:
+        action:
+            set_view: "numbers"
+        outline: "change-view"
+        label: "123"
+    show_letters:
+        action:
+            set_view: "base"
+        outline: "change-view-2"
+        label: "ABC"
+    show_symbols:
+        action:
+            set_view: "symbols"
+        outline: "change-view"
+        label: "*/="
+    space:
+        outline: "spaceline"
+        label: " "
+        keysym: "space"
+    Return:
+        outline: "special-3"
+        icon: "key-enter"
+        keysym: "Return"
+    "q":
+        label: "q"
+        keysym: "q"
+    "w":
+        label: "w"
+        keysym: "w"
+    "e":
+        label: "e"
+        keysym: "e"
+    "r":
+        label: "r"
+        keysym: "r"
+    "t":
+        label: "t"
+        keysym: "t"
+    "y":
+        label: "y"
+        keysym: "y"
+    "u":
+        label: "u"
+        keysym: "u"
+    "i":
+        label: "i"
+        keysym: "i"
+    "o":
+        label: "o"
+        keysym: "o"
+    "p":
+        label: "p"
+        keysym: "p"
+    "a":
+        label: "a"
+        keysym: "a"
+    "s":
+        label: "s"
+        keysym: "s"
+    "d":
+        label: "d"
+        keysym: "d"
+    "f":
+        label: "f"
+        keysym: "f"
+    "g":
+        label: "g"
+        keysym: "g"
+    "h":
+        label: "h"
+        keysym: "h"
+    "j":
+        label: "j"
+        keysym: "j"
+    "k":
+        label: "k"
+        keysym: "k"
+    "l":
+        label: "l"
+        keysym: "l"
+    "z":
+        label: "z"
+        keysym: "z"
+    "x":
+        label: "x"
+        keysym: "x"
+    "c":
+        label: "c"
+        keysym: "c"
+    "v":
+        label: "v"
+        keysym: "v"
+    "b":
+        label: "b"
+        keysym: "b"
+    "n":
+        label: "n"
+        keysym: "n"
+    "m":
+        label: "m"
+        keysym: "m"
+    "Q":
+        label: "Q"
+        keysym: "Q"
+    "W":
+        label: "W"
+        keysym: "W"
+    "E":
+        label: "E"
+        keysym: "E"
+    "R":
+        label: "R"
+        keysym: "R"
+    "T":
+        label: "T"
+        keysym: "T"
+    "Y":
+        label: "Y"
+        keysym: "Y"
+    "U":
+        label: "U"
+        keysym: "U"
+    "I":
+        label: "I"
+        keysym: "I"
+    "O":
+        label: "O"
+        keysym: "O"
+    "P":
+        label: "P"
+        keysym: "P"
+    "A":
+        label: "A"
+        keysym: "A"
+    "S":
+        label: "S"
+        keysym: "S"
+    "D":
+        label: "D"
+        keysym: "D"
+    "F":
+        label: "F"
+        keysym: "F"
+    "G":
+        label: "G"
+        keysym: "G"
+    "H":
+        label: "H"
+        keysym: "H"
+    "J":
+        label: "J"
+        keysym: "J"
+    "K":
+        label: "K"
+        keysym: "K"
+    "L":
+        label: "L"
+        keysym: "L"
+    "Z":
+        label: "Z"
+        keysym: "Z"
+    "X":
+        label: "X"
+        keysym: "X"
+    "C":
+        label: "C"
+        keysym: "C"
+    "V":
+        label: "V"
+        keysym: "V"
+    "B":
+        label: "B"
+        keysym: "B"
+    "N":
+        label: "N"
+        keysym: "N"
+    "M":
+        label: "M"
+        keysym: "M"
+    "1":
+        label: "1"
+        keysym: "1"
+    "2":
+        label: "2"
+        keysym: "2"
+    "3":
+        label: "3"
+        keysym: "3"
+    "4":
+        label: "4"
+        keysym: "4"
+    "5":
+        label: "5"
+        keysym: "5"
+    "6":
+        label: "6"
+        keysym: "6"
+    "7":
+        label: "7"
+        keysym: "7"
+    "8":
+        label: "8"
+        keysym: "8"
+    "9":
+        label: "9"
+        keysym: "9"
+    "0":
+        label: "0"
+        keysym: "0"
+    "@":
+        label: "@"
+        keysym: "at"
+    "#":
+        label: "#"
+        keysym: "numbersign"
+    "$":
+        label: "$"
+        keysym: "dollar"
+    "%":
+        label: "%"
+        keysym: "percent"
+    "&":
+        label: "&"
+        keysym: "ampersand"
+    "-":
+        label: "-"
+        keysym: "minus"
+    "_":
+        label: "_"
+        keysym: "underscore"
+    "+":
+        label: "+"
+        keysym: "plus"
+    "(":
+        label: "("
+        keysym: "parenleft"
+    ")":
+        label: ")"
+        keysym: "parenright"
+    ",":
+        label: ","
+        keysym: "comma"
+    "\"":
+        label: "\""
+        keysym: "quotedbl"
+    "'":
+        label: "'"
+        keysym: "apostrophe"
+    ":":
+        label: ":"
+        keysym: "colon"
+    ";":
+        label: ";"
+        keysym: "semicolon"
+    "!":
+        label: "!"
+        keysym: "exclam"
+    "?":
+        label: "?"
+        keysym: "question"
+    ".":
+        outline: "large"
+        label: "."
+        keysym: "period"
+    "~":
+        label: "~"
+        keysym: "asciitilde"
+    "`":
+        label: "`"
+        keysym: "grave"
+    "|":
+        label: "|"
+        keysym: "bar"
+    "·":
+        label: "·"
+        keysym: "periodcentered"
+    "√":
+        label: "√"
+        keysym: "squareroot"
+    "π":
+        label: "π"
+        keysym: "Greek_pi"
+    "τ":
+        label: "τ"
+        keysym: "Greek_tau"
+    "÷":
+        label: "÷"
+        keysym: "division"
+    "×":
+        label: "×"
+        keysym: "multiply"
+    "¶":
+        label: "¶"
+        keysym: "paragraph"
+    "©":
+        label: "©"
+        keysym: "copyright"
+    "®":
+        label: "®"
+        keysym: "registered"
+    "£":
+        label: "£"
+        keysym: "sterling"
+    "€":
+        label: "€"
+        keysym: "EuroSign"
+    "¥":
+        label: "¥"
+        keysym: "yen"
+    "^":
+        label: "^"
+        keysym: "asciicircum"
+    "°":
+        label: "°"
+        keysym: "degree"
+    "*":
+        label: "*"
+        keysym: "asterisk"
+    "{":
+        label: "{"
+        keysym: "braceleft"
+    "}":
+        label: "}"
+        keysym: "braceright"
+    "\\":
+        label: "\\"
+        keysym: "backslash"
+    "/":
+        label: "/"
+        keysym: "slash"
+    "<":
+        label: "<"
+        keysym: "less"
+    ">":
+        label: ">"
+        keysym: "greater"
+    "=":
+        label: "="
+        keysym: "equal"
+    "[":
+        label: "["
+        keysym: "bracketleft"
+    "]":
+        label: "]"
+        keysym: "bracketright"

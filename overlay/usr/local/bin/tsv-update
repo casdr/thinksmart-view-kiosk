@@ -8,7 +8,7 @@ Usage:
 
 Copies overlay/ onto /, installs the packages listed in packages.txt, records the version
 in /etc/tsv-version and restarts the agent and the kiosk. Per-display settings
-(/etc/kiosk/kiosk.env, /etc/tsv-agent.env, Wi-Fi, touch rotation) are not touched.
+(/etc/kiosk/kiosk.env, /etc/tsv-agent.env, Wi-Fi) are not touched.
 """
 import json
 import os
@@ -22,6 +22,7 @@ import urllib.request
 REPO = os.environ.get("UPDATE_REPO", "casdr/thinksmart-view-kiosk")  # empty = no GitHub updates
 VERSION_FILE = "/etc/tsv-version"
 ENABLE_UNITS = ["tsv-wifi-watchdog.service"]
+TOUCH_RULE = "/etc/udev/rules.d/99-touch-rotation.rules"
 
 
 def log(msg):
@@ -97,6 +98,15 @@ def keep_retrying_wifi():
             subprocess.run(["nmcli", "connection", "modify", uuid, "connection.autoconnect-retries", "0"])
 
 
+def drop_touch_calibration():
+    """The cage kiosk rotated touch with a udev rule; sway rotates it itself, so the rule would rotate it twice."""
+    if os.path.exists(TOUCH_RULE):
+        os.remove(TOUCH_RULE)
+        log(f"removed {TOUCH_RULE}")
+        subprocess.run(["udevadm", "control", "--reload"])
+        subprocess.run(["udevadm", "trigger", "--subsystem-match=input", "--action=change"])
+
+
 def main():
     args = sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
@@ -118,6 +128,7 @@ def main():
     subprocess.run(["systemctl", "daemon-reload"], check=True)
     subprocess.run(["nmcli", "general", "reload", "conf"])  # NetworkManager defaults in conf.d
     keep_retrying_wifi()
+    drop_touch_calibration()
     # Units added in later releases are enabled here, since the image build only enabled the old ones
     subprocess.run(["systemctl", "enable", "--now", *ENABLE_UNITS])
     subprocess.run(["systemctl", "restart", "tsv-agent.service", "kiosk.service", "tsv-wifi-watchdog.service"],

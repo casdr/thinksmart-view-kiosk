@@ -1,5 +1,5 @@
 [Unit]
-Description=Kiosk (cage + Firefox)
+Description=Kiosk (sway + Firefox + squeekboard)
 After=systemd-user-sessions.service network-online.target plymouth-quit-wait.service
 Wants=network-online.target
 Conflicts=getty@tty1.service
@@ -17,9 +17,10 @@ UtmpMode=user
 StandardInput=tty-fail
 StandardOutput=journal
 StandardError=journal
-# The prebuilt image leaves the active console on tty7 (greetd); cage needs the session on tty1 to be active
+# The prebuilt image leaves the active console on tty7 (greetd); sway needs the session on tty1 to be active
 ExecStartPre=+/usr/bin/chvt 1
-ExecStart=/usr/bin/cage -d -- /usr/local/bin/kiosk-browser
+# squeekboard and gsettings need a session bus
+ExecStart=/usr/bin/dbus-run-session -- /usr/bin/sway -c /etc/kiosk/sway.config
 Restart=always
 RestartSec=3
 
