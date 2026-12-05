@@ -188,7 +188,7 @@ Hardware support status is taken from the Nura wiki:
 - The speaker does not work: the TAS5782M amplifier driver is a work in progress. So there is no TTS or media playback.
 - The camera and the ambient light sensor are not supported.
 - Bluetooth works for HID devices, but not for audio.
-- Firefox with GPU WebRender on freedreno flickered and showed stale frames under cage, so the kiosk uses software WebRender (`overlay/etc/kiosk/user.js`). An idle dashboard leaves the CPU above 90% idle.
+- Firefox with GPU WebRender on freedreno flickers and shows stale frames, under cage and under sway, so the kiosk uses software WebRender (`overlay/etc/kiosk/user.js`). An idle dashboard leaves the CPU above 90% idle.
 
 ## Credits
 
