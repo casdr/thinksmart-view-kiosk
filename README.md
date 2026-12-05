@@ -58,7 +58,7 @@ Hold **volume up and volume down together** on the device itself:
 
 ## Web interface
 
-Every display serves a page at `http://<display>:8080` with the same controls as Home Assistant, plus a few that otherwise need SSH. It works without Home Assistant or MQTT, so you can use it when those are down.
+Every display serves a page at `http://<display>:8080` with the same controls as Home Assistant, plus a few that otherwise need SSH. It works without Home Assistant or MQTT, so you can use it when those are down. The device page in Home Assistant links to it ("Visit").
 
 ![Control tab: screenshot of the display, reload, screen and brightness](docs/web-control.png)
 

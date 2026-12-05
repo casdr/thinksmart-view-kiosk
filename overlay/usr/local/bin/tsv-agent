@@ -546,6 +546,12 @@ def disc(component, key, cfg):
 
 
 def publish_discovery():
+    # "Visit" link on the Home Assistant device page; refreshed at every (re)connect, so a new IP is picked up
+    ip = ipv4(default_iface())
+    if WEB_PORT and ip:
+        DEVICE["configuration_url"] = f"http://{ip}:{WEB_PORT}"
+    else:
+        DEVICE.pop("configuration_url", None)
     disc("light", "screen", {
         "name": "Screen", "icon": "mdi:monitor",
         "command_topic": f"{BASE}/screen/set", "state_topic": f"{BASE}/screen/state",
