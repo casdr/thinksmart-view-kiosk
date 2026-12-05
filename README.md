@@ -55,19 +55,22 @@ Hold **volume up and volume down together** on the device itself:
 
 ## Web interface
 
-Every display serves a page at `http://<display>:8080` with the same controls as Home Assistant, plus a few that otherwise need SSH:
+Every display serves a page at `http://<display>:8080` with the same controls as Home Assistant, plus a few that otherwise need SSH. It works without Home Assistant or MQTT, so you can use it when those are down.
 
-- screen on/off, brightness, screen off after, wake on touch
-- a screenshot of what the browser shows, reload, back to dashboard, restart browser
-- dashboard URL, and a page to show right now
-- screen rotation and info page duration
-- a login for the page itself
-- device name and ID (a new ID removes the old entities and creates new ones)
-- MQTT broker, login and discovery prefix (tested before they are saved)
-- both updates, diagnostics, reboot
-- logs of the agent, browser, Wi-Fi watchdog, NetworkManager and software updates
+![Control tab: screenshot of the display, reload, screen and brightness](docs/web-control.png)
 
-It works without Home Assistant or MQTT, so you can use it when those are down. Settings in `config.env` or the device file:
+- **Control**: a screenshot of what the browser shows, reload, back to dashboard, screen on/off, brightness, show a page now
+- **Settings**: dashboard URL, rotation, screen off after, wake on touch, info page duration, device name and ID, a login for the page, MQTT broker (tested before it is saved)
+- **System**: both updates, restart browser, reboot, diagnostics
+- **Logs**: agent, browser, Wi-Fi watchdog, NetworkManager and software updates
+
+| Settings | System |
+|---|---|
+| ![Settings tab](docs/web-settings.png) | ![System tab](docs/web-system.png) |
+
+A new device ID removes the old entities from Home Assistant and creates new ones, so automations and dashboards that use the old IDs stop working.
+
+Settings in `config.env` or the device file:
 
 | Variable | Default | |
 |---|---|---|
