@@ -20,7 +20,7 @@ if [ ! -f "$ROOT/$BACKUP/boot.bin" ] && [ "${FORCE:-0}" != 1 ]; then
   echo "(or set FORCE=1 to continue anyway)"; exit 1
 fi
 if [ "$(uname)" = Darwin ]; then
-  ioreg -p IOUSB -l -w0 | grep -q '"idProduct" = 36872' || { echo "No device in EDL mode (05c6:9008) found."; exit 1; }
+  grep -q '"idProduct" = 36872' <<< "$(ioreg -p IOUSB -l -w0)" || { echo "No device in EDL mode (05c6:9008) found."; exit 1; }
 fi
 
 if [ "${YES:-0}" != 1 ]; then

@@ -63,10 +63,12 @@ if [ "$DEV" != generic ]; then
   done
   [ ${#missing[@]} -eq 0 ] || { echo "Missing variables: ${missing[*]}"; exit 1; }
 fi
+# shellcheck disable=SC2034  # exported below via DEVICE_VARS
 SSH_PUBKEY=""
 if [ -n "$SSH_PUBKEY_FILE" ]; then
   SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
   [ -f "$SSH_PUBKEY_FILE" ] || { echo "SSH key not found: $SSH_PUBKEY_FILE"; exit 1; }
+  # shellcheck disable=SC2034  # exported below via DEVICE_VARS
   SSH_PUBKEY="$(cat "$SSH_PUBKEY_FILE")"
 else
   echo "note: no SSH key; SSH stays closed until a key is set in the web interface"
