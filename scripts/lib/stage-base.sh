@@ -3,7 +3,7 @@
 apk update -q
 apk add -q $PACKAGES >/dev/null
 # Phosh and the GNOME apps of the image; after the add above, so what the kiosk needs stays
-DEL="$(for p in $PACKAGES_REMOVE; do grep -qx "$p" /etc/apk/world && echo "$p"; done)"
+DEL="$(for p in $PACKAGES_REMOVE; do if grep -qx "$p" /etc/apk/world; then echo "$p"; fi; done)"
 [ -z "$DEL" ] || apk del -q $DEL >/dev/null
 
 # Unprivileged user that runs the browser

@@ -12,9 +12,11 @@ ROOTFS="$ROOT/build/$DEV-rootfs.img"
 [ -x "$EDL" ]    || { echo "Missing: $EDL (run scripts/00-setup-edl.sh)"; exit 1; }
 [ -f "$LK2ND" ]  || { echo "Missing: $LK2ND (run scripts/01-build-lk2nd.sh)"; exit 1; }
 [ -f "$ROOTFS" ] || { echo "Missing: $ROOTFS (run scripts/02-prepare-image.sh $DEV)"; exit 1; }
-if [ ! -f "$ROOT/backup-$DEV/boot.bin" ] && [ "${FORCE:-0}" != 1 ]; then
-  echo "No backup found in backup-$DEV/. Make one first:"
-  echo "  $EDL rl $ROOT/backup-$DEV --genxml"
+# With the generic image, give each display its own backup: BACKUP=backup-hallway scripts/03-flash.sh generic
+BACKUP="${BACKUP:-backup-$DEV}"
+if [ ! -f "$ROOT/$BACKUP/boot.bin" ] && [ "${FORCE:-0}" != 1 ]; then
+  echo "No backup found in $BACKUP/. Make one first:"
+  echo "  $EDL rl $ROOT/$BACKUP --genxml"
   echo "(or set FORCE=1 to continue anyway)"; exit 1
 fi
 if [ "$(uname)" = Darwin ]; then

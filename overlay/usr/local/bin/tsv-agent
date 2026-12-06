@@ -19,7 +19,8 @@ Touching the screen while it is off turns it on (if wake on touch is enabled); t
 not passed to the browser.
 
 Hold volume up and volume down together: 3 seconds then release restarts the browser,
-10 seconds reboots the device.
+10 seconds reboots the device. Hold volume up alone for 5 seconds to start (or leave) the Wi-Fi
+setup network; it also starts by itself when no Wi-Fi network is set up (the generic image).
 
 The browser is driven through Firefox's Marionette port on 127.0.0.1 (started with
 --marionette by kiosk-browser). Publish a URL to tsv/<id>/navigate to show a page temporarily
@@ -31,10 +32,13 @@ import hmac
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from datetime import datetime, timezone
 import glob
+import html
 import re
 import json
+import secrets
 import os
 import select
+import shutil
 import socket
 import struct
 import subprocess
@@ -47,7 +51,76 @@ import time
 import paho.mqtt.client as mqtt
 
 ENV = os.environ
+AGENT_ENV = "/etc/tsv-agent.env"
+WIFI_IFACE = "wlan0"
+
+
+def set_agent_env(values):
+    """Update KEY=value lines in tsv-agent.env (systemd EnvironmentFile: the value runs to the end of the line)."""
+    try:
+        with open(AGENT_ENV) as f:
+            old = f.read().splitlines()
+    except OSError:
+        old = []
+    lines = [line for line in old if line.partition("=")[0] not in values]
+    lines += [f"{k}={v}" for k, v in values.items()]
+    tmp = AGENT_ENV + ".new"
+    with open(tmp, "w") as f:
+        f.write("\n".join(lines) + "\n")
+    os.chmod(tmp, 0o600)  # holds the MQTT and web passwords
+    os.replace(tmp, AGENT_ENV)
+
+
+def perm_mac(iface=WIFI_IFACE):
+    """Factory MAC address (ETHTOOL_GPERMADDR): stays the same with a cloned or random MAC."""
+    import ctypes
+    try:
+        buf = ctypes.create_string_buffer(struct.pack("II", 0x20, 32) + bytes(32))
+        ifr = struct.pack("16sP", iface.encode(), ctypes.addressof(buf)).ljust(40, b"\0")
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            fcntl.ioctl(s, 0x8946, ifr)  # SIOCETHTOOL
+        size = struct.unpack_from("I", buf.raw, 4)[0]
+        mac = buf.raw[8:8 + size]
+        if size == 6 and any(mac):
+            return ":".join(f"{b:02x}" for b in mac)
+    except OSError:
+        pass
+    try:
+        with open(f"/sys/class/net/{iface}/address") as f:
+            return f.read().strip()
+    except OSError:
+        return None
+
+
+def mac_suffix():
+    """Last 3 bytes of the factory MAC, e.g. "bdb8b7": names a display built from the generic image."""
+    for _ in range(60):  # the Wi-Fi driver may still be loading at boot
+        if os.path.exists(f"/sys/class/net/{WIFI_IFACE}"):
+            break
+        time.sleep(1)
+    mac = (perm_mac() or "").replace(":", "")
+    return mac[-6:] if len(mac) == 12 else secrets.token_hex(3)
+
+
+def set_hostname(name):
+    subprocess.run(["hostnamectl", "set-hostname", name], timeout=30)
+
+
+def ensure_identity():
+    """The generic image has no device ID: name the display after its MAC address on first start."""
+    if ENV.get("DEVICE_ID"):
+        return
+    suffix = mac_suffix()
+    values = {"DEVICE_ID": f"tsv_{suffix}", "DEVICE_NAME": f"ThinkSmart {suffix}"}
+    set_agent_env(values)
+    ENV.update(values)
+    set_hostname(f"tsv-{suffix}")
+    print(f"identity: this display is {values['DEVICE_ID']} (tsv-{suffix})", flush=True)
+
+
+ensure_identity()
 DEVICE_ID = ENV["DEVICE_ID"]
+MQTT_HOST = ENV.get("MQTT_HOST", "")
 DEVICE_NAME = ENV.get("DEVICE_NAME", DEVICE_ID)
 PREFIX = ENV.get("MQTT_DISCOVERY_PREFIX", "homeassistant")
 BASE = f"tsv/{DEVICE_ID}"
@@ -199,6 +272,7 @@ def buttons_loop():
         print("buttons: no volume keys found", flush=True)
         return
     pressed, since, fired = set(), None, False
+    up_since, up_fired = None, False  # volume up alone: setup network
     while True:
         r, _, _ = select.select(fds, [], [], 0.2)
         for fd in r:
@@ -210,6 +284,15 @@ def buttons_loop():
                 _, _, etype, code, value = struct.unpack(EV_FMT, data[i:i + EV_SIZE])
                 if etype == EV_KEY and code in COMBO:
                     (pressed.add if value else pressed.discard)(code)
+        if pressed == {KEY_VOLUMEUP}:
+            up_since = up_since or time.monotonic()
+            if not up_fired and time.monotonic() - up_since >= AP_HOLD:
+                up_fired = True
+                print("buttons: volume up held 5 s, " + ("leaving" if ap["active"] else "starting") + " Wi-Fi setup",
+                      flush=True)
+                background(toggle_ap)
+        else:
+            up_since, up_fired = None, False
         if pressed >= COMBO:
             since = since or time.monotonic()
             if not fired and time.monotonic() - since >= COMBO_REBOOT:
@@ -379,6 +462,257 @@ def current_page():
     r = browser.call("WebDriver:GetCurrentURL")
     url = r.get("value") if isinstance(r, dict) else None
     return url[:255] if url else None
+
+
+# ---------- Wi-Fi setup access point ----------
+# An open network (the Wi-Fi firmware fails to install keys in AP mode, so WPA2 does not work).
+# The web interface asks for a code that only the screen shows, so only someone at the display
+# can change settings.
+AP_CON = "tsv-ap"
+AP_ADDR = "10.42.0.1"           # NetworkManager's address for ipv4.method shared
+AP_FLAG = "/run/tsv-agent/ap"   # tsv-wifi-watchdog leaves Wi-Fi alone while this exists
+AP_PAGE = "/run/tsv-agent/ap.html"
+AP_TIMEOUT = 15 * 60            # back to the known network after this; no limit without one
+AP_HOLD = 5                     # seconds to hold volume up
+AP_MAX_TRIES = 5                # wrong codes before a new one is shown
+ap = {"active": False, "ssid": "", "pin": "", "since": 0.0, "error": "", "networks": [], "tries": 0,
+      "shown": False, "busy": False}
+ap_lock = threading.Lock()
+
+
+def nmcli(*args, timeout=60):
+    return subprocess.run(["nmcli", *args], capture_output=True, text=True, timeout=timeout)
+
+
+def wifi_profile():
+    """Name of the Wi-Fi client connection, or None when no network is set up."""
+    for line in nmcli("-t", "-f", "NAME,TYPE", "connection", "show").stdout.splitlines():
+        name, _, kind = line.rpartition(":")
+        if kind == "802-11-wireless" and name != AP_CON:
+            return name.replace("\\:", ":")
+    return None
+
+
+def scan_networks(rescan="yes"):
+    try:
+        out = nmcli("-t", "-f", "SSID,SIGNAL,SECURITY", "device", "wifi", "list", "--rescan", rescan).stdout
+    except subprocess.TimeoutExpired:
+        return []
+    nets = {}
+    for line in out.splitlines():
+        parts = re.split(r"(?<!\\):", line)
+        if len(parts) < 3:
+            continue
+        ssid = parts[0].replace("\\:", ":").replace("\\\\", "\\")
+        signal = int(parts[1]) if parts[1].isdigit() else 0
+        if ssid and (ssid not in nets or nets[ssid]["signal"] < signal):
+            nets[ssid] = {"ssid": ssid, "signal": signal, "secure": parts[2].strip() not in ("", "--")}
+    return sorted(nets.values(), key=lambda n: -n["signal"])
+
+
+def write_ap_page():
+    """The setup instructions on the screen: network, QR code to join it, address and code."""
+    ssid, esc = ap["ssid"], html.escape
+    qr_text = "WIFI:T:nopass;S:" + re.sub(r'([\\;,:"])', r"\\\1", ssid) + ";;"
+    qr = run("qrencode", "-t", "SVG", "-m", "1", "-o", "-", qr_text)
+    qr = qr[qr.find("<svg"):] if "<svg" in qr else ""
+    error = f'<p class="err">{esc(ap["error"])}</p>' if ap["error"] else ""
+    leave = ("Hold volume up for 5 seconds to leave setup." if wifi_profile()
+             else "No Wi-Fi network is set up yet.")
+    page = f"""<!DOCTYPE html><html><head><meta charset="utf-8"><title>Wi-Fi setup</title><style>
+body {{ margin: 0; height: 100vh; display: flex; align-items: center; justify-content: center;
+       background: #111317; color: #e6e8eb; font: 3.2vmin/1.4 sans-serif; }}
+main {{ display: flex; flex-wrap: wrap; gap: 5vmin; align-items: center; justify-content: center; padding: 4vmin; }}
+h1 {{ font-size: 6vmin; margin: 0 0 2vmin; }} ol {{ padding-left: 1.2em; margin: 0; }} li {{ margin: 2vmin 0; }}
+b {{ color: #fff; }} .pin {{ font-size: 9vmin; letter-spacing: .15em; font-weight: 700; color: #fbbf24; }}
+.qr {{ width: 38vmin; background: #fff; padding: 2vmin; border-radius: 2vmin; }}
+.qr svg {{ width: 100%; height: auto; display: block; }}
+.err {{ color: #f87171; font-weight: 600; }} .note {{ color: #9aa1ab; font-size: 2.6vmin; }}
+</style></head><body><main><div class="qr">{qr}</div><div>
+<h1>Wi-Fi setup</h1>{error}<ol>
+<li>Connect to Wi-Fi network <b>{esc(ssid)}</b> (no password)</li>
+<li>Open <b>http://{AP_ADDR}:{WEB_PORT}</b></li>
+<li>Enter this code:<br><span class="pin">{ap["pin"]}</span></li></ol>
+<p class="note">{leave}</p></div></main></body></html>"""
+    tmp = AP_PAGE + ".new"
+    with open(tmp, "w") as f:
+        f.write(page)
+    os.chmod(tmp, 0o644)  # read by the browser, which runs as user kiosk
+    os.replace(tmp, AP_PAGE)
+    ap["shown"] = False
+
+
+def new_pin():
+    ap.update(pin=f"{secrets.randbelow(10 ** 6):06d}", tries=0)
+
+
+def start_ap(error=""):
+    """Turn Wi-Fi into the open setup network and show how to connect on the screen."""
+    with ap_lock:
+        if ap["active"]:
+            ap["error"] = error
+            write_ap_page()
+            return True
+        networks = scan_networks()  # cannot scan once the radio is an access point
+        ssid = f"tsv-setup-{mac_suffix()}"
+        nmcli("connection", "delete", AP_CON)
+        r = nmcli("connection", "add", "type", "wifi", "ifname", WIFI_IFACE, "con-name", AP_CON,
+                  "autoconnect", "no", "ssid", ssid, "802-11-wireless.mode", "ap", "802-11-wireless.band", "bg",
+                  "ipv4.method", "shared", "ipv6.method", "disabled")
+        if r.returncode:
+            print(f"ap: cannot create {AP_CON}: {r.stderr.strip()}", flush=True)
+            return False
+        open(AP_FLAG, "w").close()
+        for _ in range(3):
+            r = nmcli("--wait", "30", "connection", "up", AP_CON, timeout=60)
+            if r.returncode == 0:
+                break
+            print(f"ap: start failed: {r.stderr.strip()}", flush=True)
+            time.sleep(5)
+        else:
+            nmcli("connection", "delete", AP_CON)
+            os.remove(AP_FLAG)
+            return False
+        ap.update(active=True, ssid=ssid, since=time.monotonic(), error=error, networks=networks)
+        new_pin()
+        write_ap_page()
+    print(f"ap: setup network {ssid} is up" + (f" ({error})" if error else ""), flush=True)
+    wake_screen()
+    return True
+
+
+def stop_ap():
+    """Back to the client connection: NetworkManager starts it once the access point is down."""
+    with ap_lock:
+        if not ap["active"]:
+            return
+        ap["active"] = False
+        nmcli("connection", "down", AP_CON)
+        nmcli("connection", "delete", AP_CON)
+        for path in (AP_FLAG, AP_PAGE):
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+    print("ap: setup network stopped", flush=True)
+
+
+def leave_ap():
+    stop_ap()
+    browser.call("WebDriver:Navigate", {"url": dashboard_url()})
+
+
+def toggle_ap():
+    if not ap["active"]:
+        start_ap()
+    elif wifi_profile():
+        leave_ap()  # without a network to go back to, setup stays on
+
+
+def show_ap_page():
+    """Keeps the setup page on the screen, also after a browser restart or the info page's redirect."""
+    page = current_page()
+    if page is not None and (not ap["shown"] or page != "file://" + AP_PAGE):
+        if browser.call("WebDriver:Navigate", {"url": "file://" + AP_PAGE}) is not None:
+            ap["shown"] = True
+
+
+def ap_boot():
+    """At start: clean up a setup network left by a previous run, and start one when no network is set up."""
+    nmcli("connection", "delete", AP_CON)
+    try:
+        os.remove(AP_FLAG)
+    except OSError:
+        pass
+    mac_suffix()  # waits for the Wi-Fi driver
+    if not wifi_profile():
+        print("ap: no Wi-Fi network set up", flush=True)
+        while not start_ap():
+            time.sleep(30)
+
+
+def set_wifi(ssid, password):
+    """Store the network in the Wi-Fi client connection (keeping its other settings, like a fixed MAC)."""
+    name = wifi_profile()
+    if not name:
+        name = "wifi"
+        r = nmcli("connection", "add", "type", "wifi", "ifname", WIFI_IFACE, "con-name", name, "ssid", ssid,
+                  "connection.autoconnect-retries", "0")
+        if r.returncode:
+            raise RuntimeError(r.stderr.strip())
+    args = ["802-11-wireless.ssid", ssid]
+    if password:
+        args += ["wifi-sec.key-mgmt", "wpa-psk", "wifi-sec.psk", password]
+    elif nmcli("-g", "802-11-wireless-security.key-mgmt", "connection", "show", name).stdout.strip():
+        nmcli("connection", "modify", name, "remove", "802-11-wireless-security")
+    r = nmcli("connection", "modify", name, *args)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip())
+    return name
+
+
+def connect_wifi(ssid, password):
+    """Switch to a new network. When it does not connect, the setup network comes (back) up."""
+    ap["busy"] = True
+    try:
+        try:
+            name = set_wifi(ssid, password)
+        except RuntimeError as e:
+            print(f"wifi: cannot save {ssid!r}: {e}", flush=True)
+            start_ap(f"Could not save {ssid}: {e}")
+            return
+        print(f"wifi: connecting to {ssid!r}", flush=True)
+        stop_ap()
+        r = nmcli("--wait", "60", "connection", "up", name, timeout=90)
+        if r.returncode == 0:
+            print(f"wifi: connected to {ssid!r}", flush=True)
+            browser.call("WebDriver:Navigate", {"url": dashboard_url()})
+        else:
+            print(f"wifi: cannot connect to {ssid!r}: {r.stderr.strip()}", flush=True)
+            start_ap(f"Could not connect to {ssid}. Check the password and try again.")
+    finally:
+        ap["busy"] = False
+
+
+def web_wifi(data):
+    ssid = str(data.get("ssid", ""))
+    password = str(data.get("password") or "")
+    if not 1 <= len(ssid.encode()) <= 32 or any(c in ssid for c in "\r\n"):
+        raise ValueError("network name: 1-32 characters")
+    if password and not (8 <= len(password) <= 63 and password.isprintable()):
+        raise ValueError("password: 8-63 characters")
+    if ap["busy"]:
+        raise ValueError("already connecting, wait a moment")
+    background(connect_wifi, ssid, password)
+
+
+RELOAD_AFTER = 10  # seconds offline before the page is reloaded once the network is back
+net = {"down_since": None}
+
+
+def reload_when_back(now):
+    """Reload the page after a network outage: Firefox otherwise keeps showing its error page."""
+    if ap["active"] or ap["busy"]:
+        net["down_since"] = None  # leaving setup loads the dashboard anyway
+        return
+    if not default_iface():
+        net["down_since"] = net["down_since"] or now
+        return
+    down, net["down_since"] = net["down_since"], None
+    if down and now - down >= RELOAD_AFTER:
+        print(f"network: back after {int(now - down)} s, reloading the page", flush=True)
+        time.sleep(3)  # give DNS a moment
+        browser.call("WebDriver:Refresh")
+
+
+def ap_loop_step(now):
+    """From the main loop: setup page on the screen, and the time limit."""
+    if not ap["active"] or ap["busy"]:
+        return
+    show_ap_page()
+    if now - ap["since"] > AP_TIMEOUT and wifi_profile():
+        print("ap: no change within 15 minutes, back to the Wi-Fi network", flush=True)
+        leave_ap()
 
 
 # ---------- sensors ----------
@@ -650,6 +984,13 @@ def read_url():
         return ENV.get("KIOSK_URL", "")
 
 
+WELCOME_PAGE = "file:///home/kiosk/boot-info.html"  # kiosk-info without a URL: how to set one up
+
+
+def dashboard_url():
+    return read_url() or WELCOME_PAGE
+
+
 def publish_all():
     publish_screen()
     client.publish(f"{BASE}/timeout/state", state["timeout_min"], retain=True)
@@ -729,7 +1070,7 @@ def command(topic, payload):
         elif topic == "navigate" and payload:
             background(navigate, payload)
         elif topic == "cmd" and payload == "dashboard":
-            background(navigate, read_url())
+            background(navigate, dashboard_url())
         elif topic == "cmd" and payload == "reload":
             background(browser.call, "WebDriver:Refresh")
         elif topic in ("update/software/install", "update/system/install"):
@@ -785,21 +1126,6 @@ def set_kiosk_env(key, value):
     with open(tmp, "w") as f:
         f.write("\n".join(lines) + "\n")
     os.replace(tmp, KIOSK_ENV)
-
-
-AGENT_ENV = "/etc/tsv-agent.env"
-
-
-def set_agent_env(values):
-    """Update KEY=value lines in tsv-agent.env (systemd EnvironmentFile: the value runs to the end of the line)."""
-    lines = [line for line in (read(AGENT_ENV, "") or "").splitlines()
-             if line.partition("=")[0] not in values]
-    lines += [f"{k}={v}" for k, v in values.items()]
-    tmp = AGENT_ENV + ".new"
-    with open(tmp, "w") as f:
-        f.write("\n".join(lines) + "\n")
-    os.chmod(tmp, 0o600)  # holds the MQTT and web passwords
-    os.replace(tmp, AGENT_ENV)
 
 
 def mqtt_test(host, port, user, password):
@@ -897,7 +1223,7 @@ def web_device(data):
         raise ValueError("ID may only contain lowercase letters, digits and _")
     if name == DEVICE_NAME and new_id == DEVICE_ID:
         return
-    if new_id != DEVICE_ID:
+    if new_id != DEVICE_ID and MQTT_HOST:  # without a broker there are no entities to remove
         if not client.is_connected():
             raise ValueError("MQTT is not connected, so the old entities cannot be removed; try again later")
         msgs = [client.publish(t, "", qos=1, retain=True) for t in discovery_topics]
@@ -906,17 +1232,34 @@ def web_device(data):
             m.wait_for_publish(timeout=5)
         print(f"web: removed {len(discovery_topics)} entities of {DEVICE_ID}", flush=True)
     set_agent_env({"DEVICE_NAME": name, "DEVICE_ID": new_id})
+    if new_id != DEVICE_ID:
+        set_hostname(new_id.replace("_", "-").strip("-") or "tsv")  # the hostname follows the ID
     print(f"web: device is now {name!r} ({new_id}), restarting", flush=True)
     background(subprocess.run, ["systemctl", "restart", "tsv-agent.service"])
+
+
+_scan_cache = {"t": -1e9, "networks": []}
+
+
+def wifi_state():
+    if not ap["active"] and time.monotonic() - _scan_cache["t"] > 120:  # only while the page is open
+        _scan_cache.update(t=time.monotonic(), networks=scan_networks("auto"))
+    name = wifi_profile()
+    ssid = nmcli("-g", "802-11-wireless.ssid", "connection", "show", name).stdout.strip() if name else ""
+    return {"setup": ap["active"], "setup_ssid": ap["ssid"], "error": ap["error"], "busy": ap["busy"],
+            "ssid": ssid, "networks": ap["networks"] if ap["active"] else _scan_cache["networks"]}
 
 
 def web_state():
     env = kiosk_env()
     return {
+        "wifi": wifi_state(),
         "id": DEVICE_ID, "name": DEVICE_NAME, "hostname": socket.gethostname(),
         "version": installed_version(), "system": DEVICE["sw_version"],
         "mqtt": read(STATUS_FILE, "unknown"),
         "login": {"enabled": bool(WEB_PASSWORD), "user": WEB_USER},
+        "ssh": {"user": admin_user(), "keys": ssh_keys()},
+        "timezone": current_timezone(),
         "mqtt_settings": {"host": ENV.get("MQTT_HOST", ""), "port": int(ENV.get("MQTT_PORT") or 1883),
                           "user": ENV.get("MQTT_USER", ""), "prefix": PREFIX,
                           "password_set": bool(ENV.get("MQTT_PASSWORD"))},
@@ -943,6 +1286,79 @@ def web_settings(data):
             raise ValueError("rotation must be normal, 90, 180 or 270")
         subprocess.run(["/usr/local/bin/kiosk-rotation", rot], check=True, timeout=30)
         background(subprocess.run, ["systemctl", "restart", "kiosk.service"])
+    if "timezone" in data:
+        tz = str(data["timezone"]).strip()
+        if tz != current_timezone():
+            if tz not in timezones():
+                raise ValueError("unknown time zone")
+            subprocess.run(["timedatectl", "set-timezone", tz], check=True, timeout=30)
+            print(f"web: time zone is now {tz}, restarting the browser", flush=True)
+            background(subprocess.run, ["systemctl", "restart", "kiosk.service"])  # Firefox reads it at start
+
+
+ZONEINFO = "/usr/share/zoneinfo/"
+
+
+def timezones():
+    out = run("timedatectl", "list-timezones")
+    return set(out.split()) or {"UTC"}
+
+
+def current_timezone():
+    path = os.path.realpath("/etc/localtime")
+    return path[len(ZONEINFO):] if path.startswith(ZONEINFO) else "UTC"
+
+
+# ---------- SSH key of the admin account ----------
+SSH_KEY_RE = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp(256|384|521)|sk-ssh-ed25519@openssh\.com|"
+                        r"sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}( [^\r\n]*)?")
+
+
+def admin_user():
+    """The account for SSH: ADMIN_USER from the image build, else the first member of group wheel."""
+    if ENV.get("ADMIN_USER"):
+        return ENV["ADMIN_USER"]
+    for line in (read("/etc/group", "") or "").splitlines():
+        name, _, _, members = (line.split(":") + ["", "", ""])[:4]
+        if name == "wheel":
+            return next((m for m in members.split(",") if m and m != "root"), None)
+    return None
+
+
+def authorized_keys_path():
+    user = admin_user()
+    return (user, f"/home/{user}/.ssh/authorized_keys") if user else (None, None)
+
+
+def ssh_keys():
+    """Type and comment of each key, to show which ones are set (the keys themselves are not secret)."""
+    _, path = authorized_keys_path()
+    keys = []
+    for line in (read(path, "") if path else "").splitlines():
+        parts = line.split()
+        if len(parts) >= 2 and not line.startswith("#"):
+            keys.append(f"{parts[0]} …{parts[1][-8:]}" + (f" {' '.join(parts[2:])}" if len(parts) > 2 else ""))
+    return keys
+
+
+def web_ssh(data):
+    """Replace the admin account's SSH keys. The public image has none, so SSH stays closed until set."""
+    user, path = authorized_keys_path()
+    if not user:
+        raise ValueError("no admin account on this display")
+    lines = [line.strip() for line in str(data.get("keys", "")).splitlines() if line.strip()]
+    for line in lines:
+        if not SSH_KEY_RE.fullmatch(line):
+            raise ValueError(f"not an SSH public key: {line[:30]}…")
+    os.makedirs(os.path.dirname(path), mode=0o700, exist_ok=True)
+    tmp = path + ".new"
+    with open(tmp, "w") as f:
+        f.write("".join(line + "\n" for line in lines))
+    os.chmod(tmp, 0o600)
+    shutil.chown(tmp, user, user)
+    shutil.chown(os.path.dirname(path), user, user)
+    os.replace(tmp, path)
+    print(f"web: {len(lines)} SSH key(s) set for {user}", flush=True)
 
 
 def web_logs(name):
@@ -978,7 +1394,32 @@ class WebHandler(BaseHTTPRequestHandler):
                 hmac.compare_digest(pw.encode(), WEB_PASSWORD.encode())
         return False
 
-    def reply(self, code, body=b"", ctype="application/json"):
+    def pin_ok(self):
+        """During Wi-Fi setup every request needs the code from the screen (a cookie set by /api/pin)."""
+        if not ap["active"]:
+            return True
+        for part in self.headers.get("Cookie", "").split(";"):
+            key, _, value = part.strip().partition("=")
+            if key == "tsvpin" and ap["pin"] and hmac.compare_digest(value.encode(), ap["pin"].encode()):
+                return True
+        return False
+
+    def check_pin(self, data):
+        pin = str(data.get("pin", "")).strip()
+        if not ap["active"]:
+            return self.reply(200, {"ok": True})
+        if hmac.compare_digest(pin.encode(), ap["pin"].encode()):
+            return self.reply(200, {"ok": True}, cookie=f"tsvpin={pin}; Path=/; HttpOnly; SameSite=Strict")
+        ap["tries"] += 1
+        if ap["tries"] >= AP_MAX_TRIES:
+            print("ap: too many wrong codes, showing a new one", flush=True)
+            with ap_lock:
+                new_pin()
+                write_ap_page()
+            return self.reply(403, {"error": "Wrong code. The screen now shows a new one."})
+        return self.reply(403, {"error": "Wrong code"})
+
+    def reply(self, code, body=b"", ctype="application/json", cookie=None):
         if isinstance(body, (dict, list)):
             body = json.dumps(body).encode()
         elif isinstance(body, str):
@@ -990,6 +1431,8 @@ class WebHandler(BaseHTTPRequestHandler):
         self.send_header("X-Frame-Options", "DENY")
         if code == 401:
             self.send_header("WWW-Authenticate", f'Basic realm="{DEVICE_NAME}"')
+        if cookie:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         self.wfile.write(body)
 
@@ -1001,8 +1444,12 @@ class WebHandler(BaseHTTPRequestHandler):
             if path == "/":
                 with open(WEB_INDEX, "rb") as f:
                     return self.reply(200, f.read(), "text/html; charset=utf-8")
+            if not self.pin_ok():
+                return self.reply(403, {"error": "enter the code shown on the display", "pin": True})
             if path == "/api/state":
                 return self.reply(200, web_state())
+            if path == "/api/timezones":
+                return self.reply(200, sorted(timezones()))
             if path == "/api/logs":
                 name = urllib.parse.parse_qs(query).get("unit", ["agent"])[0]
                 return self.reply(200, web_logs(name), "text/plain; charset=utf-8")
@@ -1027,7 +1474,13 @@ class WebHandler(BaseHTTPRequestHandler):
             return self.reply(413, {"error": "too large"})
         try:
             data = json.loads(self.rfile.read(length) or b"{}")
-            if self.path == "/api/command":
+            if self.path == "/api/pin":
+                return self.check_pin(data)
+            if not self.pin_ok():
+                return self.reply(403, {"error": "enter the code shown on the display", "pin": True})
+            if self.path == "/api/wifi":
+                web_wifi(data)
+            elif self.path == "/api/command":
                 topic, payload = str(data.get("topic", "")), str(data.get("payload", "")).strip()
                 if topic not in COMMAND_TOPICS:
                     raise ValueError("unknown command")
@@ -1043,6 +1496,8 @@ class WebHandler(BaseHTTPRequestHandler):
                 web_device(data)
             elif self.path == "/api/login":
                 web_login(data)
+            elif self.path == "/api/ssh":
+                web_ssh(data)
             else:
                 return self.reply(404, {"error": "not found"})
             self.reply(200, {"ok": True})
@@ -1094,16 +1549,18 @@ client.on_message = on_message
 
 def main():
     global screen_on, touch_active
-    write_status(f"connecting to {ENV['MQTT_HOST']}")
+    write_status(f"connecting to {ENV['MQTT_HOST']}" if MQTT_HOST else "not set up (web interface → Settings → MQTT)")
     apply_screen()
     threading.Thread(target=touch_loop, daemon=True).start()
     threading.Thread(target=buttons_loop, daemon=True).start()
     web_firewall()
     if WEB_PORT:
         threading.Thread(target=web_serve, daemon=True).start()
-    client.connect_async(ENV["MQTT_HOST"], int(ENV.get("MQTT_PORT", 1883)), keepalive=30)
-    client.loop_start()
-    last_sensors = 0.0
+    background(ap_boot)
+    if MQTT_HOST:  # the public image starts without a broker; it is set in the web interface
+        client.connect_async(MQTT_HOST, int(ENV.get("MQTT_PORT", 1883)), keepalive=30)
+        client.loop_start()
+    last_sensors = last_ap = 0.0
     last_update_check = time.monotonic() - UPDATE_CHECK_INTERVAL + 30  # first check 30 s after start
     while True:
         now = time.monotonic()
@@ -1117,6 +1574,10 @@ def main():
                 screen_on = False
                 apply_screen()
                 publish_screen()
+        if now - last_ap > 5:
+            last_ap = now
+            ap_loop_step(now)
+            reload_when_back(now)
         if now - last_update_check > UPDATE_CHECK_INTERVAL:
             last_update_check = now
             background(check_updates)

@@ -19,21 +19,25 @@ else
 fi
 chmod 440 /etc/sudoers.d/10-wheel
 
-# Wi-Fi
+# Wi-Fi (without WIFI_SSID the display starts its setup network, see tsv-agent)
 mkdir -p /etc/NetworkManager/system-connections
 NMC=/etc/NetworkManager/system-connections/wifi.nmconnection
-{
-  printf '[connection]\nid=wifi\ntype=wifi\nautoconnect=true\nautoconnect-retries=0\n\n'
-  printf '[wifi]\nmode=infrastructure\nssid=%s\n' "$WIFI_SSID"
-  [ -n "$WIFI_MAC" ] && printf 'cloned-mac-address=%s\n' "$WIFI_MAC"
-  printf '\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n\n' "$WIFI_PSK"
-  printf '[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'
-} > $NMC
-chmod 600 $NMC
+if [ -n "$WIFI_SSID" ]; then
+  {
+    printf '[connection]\nid=wifi\ntype=wifi\nautoconnect=true\nautoconnect-retries=0\n\n'
+    printf '[wifi]\nmode=infrastructure\nssid=%s\n' "$WIFI_SSID"
+    [ -n "$WIFI_MAC" ] && printf 'cloned-mac-address=%s\n' "$WIFI_MAC"
+    [ -n "$WIFI_PSK" ] && printf '\n[wifi-security]\nkey-mgmt=wpa-psk\npsk=%s\n' "$WIFI_PSK"
+    printf '\n[ipv4]\nmethod=auto\n\n[ipv6]\nmethod=auto\n'
+  } > $NMC
+  chmod 600 $NMC
+else
+  rm -f $NMC
+fi
 
-# Hostname, timezone
+# Hostname, timezone (without HOSTNAME, tsv-agent names the display after its MAC address)
 # shellcheck disable=SC3028  # HOSTNAME is our own variable from the device file
-printf '%s\n' "$HOSTNAME" > /etc/hostname
+printf '%s\n' "${HOSTNAME:-thinksmart}" > /etc/hostname
 ln -sf "/usr/share/zoneinfo/$TIMEZONE" /etc/localtime
 
 # Kiosk
@@ -51,6 +55,7 @@ printf '%s\n' "$KIOSK_URL" > /etc/kiosk/url
   printf 'MQTT_HOST=%s\nMQTT_PORT=%s\nMQTT_USER=%s\nMQTT_PASSWORD=%s\n' "$MQTT_HOST" "$MQTT_PORT" "$MQTT_USER" "$MQTT_PASSWORD"
   printf 'MQTT_DISCOVERY_PREFIX=%s\nUPDATE_REPO=%s\n' "$MQTT_DISCOVERY_PREFIX" "$UPDATE_REPO"
   printf 'WEB_PORT=%s\nWEB_USER=%s\nWEB_PASSWORD=%s\n' "$WEB_PORT" "$WEB_USER" "$WEB_PASSWORD"
+  printf 'ADMIN_USER=%s\n' "$ADMIN_USER"   # the web interface sets this account's SSH keys
 } > /etc/tsv-agent.env
 chmod 600 /etc/tsv-agent.env
 

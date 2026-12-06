@@ -5,7 +5,9 @@ Turn a Lenovo ThinkSmart View (CD-18781Y) into a Home Assistant wall display run
 - [Nura](https://nura.eco) (formerly postmarketOS) with a mainline kernel
 - Kiosk: [sway](https://swaywm.org) + Firefox ESR, no desktop shell
 - On-screen keyboard ([squeekboard](https://gitlab.gnome.org/World/Phosh/squeekboard)): it opens when you tap a text field and closes when you leave it. The page shrinks to make room. The layout is US English. Its keys are sent as key presses, because Firefox ESR crashes on text that the keyboard sends through the Wayland input method.
-- Wi-Fi, SSH key and hostname configured before first boot
+- Wi-Fi, SSH key and hostname configured before first boot, or one [generic image](#generic-image) for every display, with Wi-Fi set up from your phone
+- A [Wi-Fi setup network](#wi-fi-setup) to connect a display to a (new) network without SSH
+- Reloads the page when the network comes back after an outage
 - `tsv-agent`: a small MQTT agent that shows up in Home Assistant via MQTT discovery
 - A Wi-Fi watchdog (`tsv-wifi-watchdog`): when the gateway stops answering it restarts the connection after 1 minute, reloads the Wi-Fi driver after 5 minutes and reboots after 15 minutes (only when the display has been up for more than an hour). Check it with `journalctl -u tsv-wifi-watchdog`.
 - A web interface on each display (`http://<display>:8080`) with optional login
@@ -51,10 +53,11 @@ The agent drives Firefox through its Marionette port, which listens on 127.0.0.1
 
 With wake on touch enabled, touching the screen while it is off turns it back on. That touch is not passed to the browser.
 
-Hold **volume up and volume down together** on the device itself:
+Buttons on the device itself:
 
-- 3 seconds, then release: restart the browser
-- 10 seconds: reboot
+- **Volume up and volume down together**, 3 seconds then release: restart the browser
+- **Volume up and volume down together**, 10 seconds: reboot
+- **Volume up**, 5 seconds: start or leave the [Wi-Fi setup network](#wi-fi-setup)
 
 ## Web interface
 
@@ -71,7 +74,22 @@ Every display serves a page at `http://<display>:8080` with the same controls as
 |---|---|
 | ![Settings tab](docs/web-settings.png) | ![System tab](docs/web-system.png) |
 
-A new device ID removes the old entities from Home Assistant and creates new ones, so automations and dashboards that use the old IDs stop working.
+A new device ID removes the old entities from Home Assistant and creates new ones, so automations and dashboards that use the old IDs stop working. The hostname follows the ID (`office_display` becomes `office-display`).
+
+## Wi-Fi setup
+
+When a display has no Wi-Fi network (a fresh [generic image](#generic-image)), or when you hold **volume up for 5 seconds**, it starts an open network `tsv-setup-xxxxxx`. The screen shows how to connect:
+
+1. Join `tsv-setup-xxxxxx` with your phone (scan the QR code on the screen). It has no password.
+2. Open `http://10.42.0.1:8080`.
+3. Enter the 6-digit code from the screen. After 5 wrong codes the screen shows a new one.
+4. Under Settings → Wi-Fi, choose the network and enter its password.
+
+The display then connects to that network and shows the dashboard. When it cannot connect, the setup network comes back with an error on the screen. Without changes it goes back to the saved network after 15 minutes; a display without a saved network keeps the setup network on.
+
+The setup network is open because the Wi-Fi firmware of the ThinkSmart View cannot install WPA keys in access point mode. The code on the screen makes sure only someone at the display can change settings. A login set for the web interface is asked as well.
+
+You can also change the network under Settings → Wi-Fi while the display is connected. When the new network does not work, the display starts its setup network.
 
 Settings in `config.env` or the device file:
 
@@ -82,6 +100,22 @@ Settings in `config.env` or the device file:
 | `WEB_PASSWORD` | empty | Empty means no login: anyone on your network can control the display and read its logs |
 
 On a display that is already installed, add these lines to `/etc/tsv-agent.env` and run `systemctl restart tsv-agent`.
+
+## Quick start with the release image
+
+Every [release](https://github.com/casdr/thinksmart-view-kiosk/releases) has a ready-made image for any display, built by GitHub Actions (`.github/workflows/image.yaml`): `generic-rootfs.img.xz` and `lk2nd-tsv-signed.img`. It contains no settings or keys of anyone; you set everything up on the display:
+
+1. Download both files and `SHA256SUMS` into `build/`, check them with `cd build && shasum -a 256 -c SHA256SUMS`, and decompress: `xz -d generic-rootfs.img.xz`.
+2. Run `scripts/00-setup-edl.sh` once, put the display in EDL mode (see [Install](#install)), make a backup and flash: `BACKUP=backup-hallway scripts/03-flash.sh generic`.
+3. On first boot the display starts its [Wi-Fi setup network](#wi-fi-setup). Connect it to your Wi-Fi from your phone.
+4. Open the web interface (`http://<display>:8080`, the address is on the screen) and set under Settings:
+   - the dashboard URL
+   - the MQTT broker, so the display shows up in Home Assistant
+   - a login for the web interface: until you set one, anyone on your network can use it
+   - your SSH public key, if you want SSH: until you set one, SSH is closed
+   - rotation and time zone (the image starts in landscape, UTC)
+
+The image is Nura with the packages of this project added and phosh removed; see [Licenses](#licenses).
 
 ## Requirements
 
@@ -118,6 +152,17 @@ scripts/03-flash.sh office
 
 The first boot takes a few minutes. After that the display connects to Wi-Fi and appears in Home Assistant. SSH in with `ssh <ADMIN_USER>@<HOSTNAME>`.
 
+### Generic image
+
+One image for every display: build it with `generic` instead of a device name. It uses only `config.env` (set `KIOSK_URL` and `ROTATION` there), and leave out `WIFI_SSID` to set up Wi-Fi from your phone ([Wi-Fi setup](#wi-fi-setup)). Everything else may be left out too, as in the release image: without `SSH_PUBKEY_FILE`, `MQTT_HOST` or `KIOSK_URL` you set those in the web interface.
+
+```bash
+scripts/02-prepare-image.sh generic               # -> build/generic-rootfs.img
+BACKUP=backup-hallway scripts/03-flash.sh generic  # one backup per display
+```
+
+On first boot each display names itself after its MAC address: ID `tsv_a1b2c3`, name "ThinkSmart a1b2c3", hostname `tsv-a1b2c3`. Change the name and ID in the web interface. Its SSH host keys and machine ID are created on first boot, so they differ per display.
+
 ### Nura image
 
 Prebuilt images are at https://images.nura.eco/bpo/ under `<release>/qcom-msm8953/`. The scripts were tested with `v26.06/qcom-msm8953/phosh` (systemd based). Use the image without the `-lk2nd` suffix:
@@ -146,7 +191,7 @@ gh release create v0.2.0 --generate-notes
 
 ## Log in to Home Assistant automatically
 
-The kiosk has no on-screen keyboard. Use the `trusted_networks` auth provider with a dedicated, non-admin user and fixed IPs for the displays:
+Typing a password on the on-screen keyboard every time is no fun. Use the `trusted_networks` auth provider with a dedicated, non-admin user and fixed IPs for the displays:
 
 ```yaml
 homeassistant:
@@ -189,6 +234,16 @@ Hardware support status is taken from the Nura wiki:
 - The camera and the ambient light sensor are not supported.
 - Bluetooth works for HID devices, but not for audio.
 - Firefox with GPU WebRender on freedreno flickers and shows stale frames, under cage and under sway, so the kiosk uses software WebRender (`overlay/etc/kiosk/user.js`). An idle dashboard leaves the CPU above 90% idle.
+
+## Licenses
+
+This project is MIT licensed (`LICENSE`). The release image also contains software under other licenses:
+
+- [Nura](https://nura.eco) (postmarketOS) and the Alpine packages in it, each under its own license (GPL, LGPL, MIT, MPL and others). The image is built from Nura build `20261127-0831` (`v26.06/qcom-msm8953/phosh`, see the workflow for the exact URL and checksum) plus the packages in `packages.txt`. The source of every package is in [Alpine aports](https://gitlab.alpinelinux.org/alpine/aports) and [postmarketOS pmaports](https://gitlab.postmarketos.org/postmarketOS/pmaports); `apk info -a <package>` on the display shows its version, license and project page.
+- Firmware from linux-firmware (`firmware-qcom-msm8953`, `firmware-qcom-adreno-a530`), under the redistribution terms of linux-firmware. The Wi-Fi and modem firmware is not in the image: the display loads it from its own partitions.
+- [lk2nd](https://github.com/msm8916-mainline/lk2nd) (BSD/GPL), built from tag `23.1` by `scripts/01-build-lk2nd.sh`.
+
+Firefox is the unmodified Alpine package. This project is not affiliated with Nura, postmarketOS, Mozilla or Lenovo.
 
 ## Credits
 

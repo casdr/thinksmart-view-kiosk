@@ -8,6 +8,7 @@
 #   after 1 min   nmcli connection up (repeated every 2 min)
 #   after 5 min   reload the Wi-Fi driver (once per outage)
 #   after 15 min  reboot (only when up for more than an hour, to avoid a reboot loop)
+# Does nothing while the Wi-Fi setup network of tsv-agent is on.
 IFACE="${IFACE:-wlan0}"
 INTERVAL=30
 
@@ -28,6 +29,11 @@ wifi_uuid() {
 
 down_since=0; last_up=0; reloaded=0
 while sleep "$INTERVAL"; do
+  # Wi-Fi setup network (tsv-agent): there is no gateway to reach on purpose
+  if [ -e /run/tsv-agent/ap ]; then
+    down_since=0; last_up=0; reloaded=0
+    continue
+  fi
   if online; then
     [ "$down_since" -gt 0 ] && log "back online after $(( $(uptime_s) - down_since )) s"
     down_since=0; last_up=0; reloaded=0

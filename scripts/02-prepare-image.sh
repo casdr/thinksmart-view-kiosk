@@ -27,11 +27,16 @@ ALPINE="alpine:3.22"
 # ---------- configuration ----------
 ENV_FILES=()
 [ -f "$ROOT/config.env" ] && ENV_FILES+=("$ROOT/config.env")
-[ -f "$ROOT/devices/$DEV.env" ] || { echo "devices/$DEV.env is missing"; exit 1; }
-ENV_FILES+=("$ROOT/devices/$DEV.env")
+# "generic" needs no device file: each display names itself after its MAC address on first boot
+if [ -f "$ROOT/devices/$DEV.env" ]; then
+  ENV_FILES+=("$ROOT/devices/$DEV.env")
+elif [ "$DEV" != generic ]; then
+  echo "devices/$DEV.env is missing (or use 'generic' for an image for any display)"; exit 1
+fi
 for f in "$@"; do [ -f "$f" ] || { echo "env file not found: $f"; exit 1; }; ENV_FILES+=("$f"); done
+unset HOSTNAME   # bash sets it to this computer's name; only the device file may set it
 set -a
-for f in "${ENV_FILES[@]}"; do
+for f in ${ENV_FILES[@]+"${ENV_FILES[@]}"}; do   # may be empty (release image); bash 3.2 calls that unbound
   echo "load: ${f#"$ROOT"/}"
   # shellcheck source=/dev/null
   . "$f"
@@ -42,18 +47,30 @@ set +a
   "${TIMEZONE:=Europe/Amsterdam}" "${ADMIN_USER:=admin}" "${ADMIN_PASSWORD:=}" \
   "${MQTT_USER:=}" "${MQTT_PASSWORD:=}" "${WIFI_MAC:=}" "${BOOT_INFO_SECONDS:=15}" \
   "${UPDATE_REPO=casdr/thinksmart-view-kiosk}" \
-  "${WEB_PORT:=8080}" "${WEB_USER:=admin}" "${WEB_PASSWORD:=}"   # UPDATE_REPO empty = no update checks
+  "${WEB_PORT:=8080}" "${WEB_USER:=admin}" "${WEB_PASSWORD:=}" \
+  "${WIFI_SSID:=}" "${WIFI_PSK:=}" "${DEVICE_ID:=}" "${DEVICE_NAME:=}" "${HOSTNAME:=}"
+# UPDATE_REPO empty = no update checks. No WIFI_SSID: the display starts its Wi-Fi setup network.
+# No DEVICE_ID/HOSTNAME: the display names itself after its MAC address (tsv_a1b2c3) on first boot.
 # shellcheck disable=SC2034  # exported below via DEVICE_VARS
 TSV_VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
-missing=()
-for v in WIFI_SSID WIFI_PSK SSH_PUBKEY_FILE MQTT_HOST DEVICE_ID DEVICE_NAME HOSTNAME KIOSK_URL; do
-  [ -n "${!v:-}" ] || missing+=("$v")
-done
-[ ${#missing[@]} -eq 0 ] || { echo "Missing variables: ${missing[*]}"; exit 1; }
-SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
-[ -f "$SSH_PUBKEY_FILE" ] || { echo "SSH key not found: $SSH_PUBKEY_FILE"; exit 1; }
-# shellcheck disable=SC2034  # exported below via DEVICE_VARS
-SSH_PUBKEY="$(cat "$SSH_PUBKEY_FILE")"
+# A generic image may leave all of these out (the release image does): they are then set in the
+# web interface (SSH key, MQTT broker, dashboard URL). A named display needs them.
+: "${SSH_PUBKEY_FILE:=}" "${MQTT_HOST:=}" "${KIOSK_URL:=}"
+if [ "$DEV" != generic ]; then
+  missing=()
+  for v in SSH_PUBKEY_FILE MQTT_HOST KIOSK_URL; do
+    [ -n "${!v}" ] || missing+=("$v")
+  done
+  [ ${#missing[@]} -eq 0 ] || { echo "Missing variables: ${missing[*]}"; exit 1; }
+fi
+SSH_PUBKEY=""
+if [ -n "$SSH_PUBKEY_FILE" ]; then
+  SSH_PUBKEY_FILE="${SSH_PUBKEY_FILE/#\~/$HOME}"
+  [ -f "$SSH_PUBKEY_FILE" ] || { echo "SSH key not found: $SSH_PUBKEY_FILE"; exit 1; }
+  SSH_PUBKEY="$(cat "$SSH_PUBKEY_FILE")"
+else
+  echo "note: no SSH key; SSH stays closed until a key is set in the web interface"
+fi
 DEVICE_VARS=(SSH_PUBKEY WIFI_SSID WIFI_PSK WIFI_MAC ADMIN_USER ADMIN_PASSWORD MQTT_HOST MQTT_PORT
              MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_PREFIX ROTATION TIMEZONE DEVICE_ID DEVICE_NAME
              HOSTNAME KIOSK_URL BOOT_INFO_SECONDS UPDATE_REPO TSV_VERSION WEB_PORT WEB_USER WEB_PASSWORD)

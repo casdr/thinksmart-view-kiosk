@@ -1,0 +1,83 @@
+---
+# Builds the generic image (no Wi-Fi, SSH key, MQTT broker or dashboard: all set up on the display
+# and in its web interface) plus the signed lk2nd, and attaches them to the release.
+name: Image
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to build and attach the image to (empty: build the branch, keep it as an artifact)"
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: image-${{ github.event.release.tag_name || inputs.tag || github.ref }}
+
+env:
+  # The Nura build the scripts were tested with
+  NURA_URL: >-
+    https://images.nura.eco/bpo/v26.06/qcom-msm8953/phosh/20261127-0831/20261127-0831-nura-v26.06-phosh-qcom-msm8953.img.xz
+  NURA_SHA256: 6306d0a0815d32d26c1289481724344bca470529e8266b1337f79db12d72ed84
+  TAG: ${{ github.event.release.tag_name || inputs.tag }}
+
+jobs:
+  image:
+    name: Generic image
+    runs-on: ubuntu-24.04-arm   # arm64: the image is prepared in a chroot without emulation
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ env.TAG || github.ref }}
+          fetch-depth: 0   # git describe gives the version in /etc/tsv-version
+
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache
+          df -h /
+
+      - name: Download Nura image
+        run: |
+          mkdir -p nura
+          curl -fsSL --retry 3 -o nura/image.img.xz "$NURA_URL"
+          echo "$NURA_SHA256  nura/image.img.xz" | sha256sum -c
+          xz -d nura/image.img.xz
+          mv nura/image.img "nura/$(basename "$NURA_URL" .xz)"
+
+      - name: Build lk2nd
+        run: scripts/01-build-lk2nd.sh
+
+      - name: Build image
+        env:
+          TIMEZONE: UTC   # changed in the web interface
+        run: |
+          scripts/02-prepare-image.sh generic
+          rm -f nura/*.img build/base-rootfs.img   # room for compression
+
+      - name: Package
+        run: |
+          mkdir -p out
+          xz -T0 -6 -c build/generic-rootfs.img > out/generic-rootfs.img.xz
+          cp build/lk2nd-tsv-signed.img out/
+          cd out && sha256sum ./* > SHA256SUMS && cat SHA256SUMS
+
+      - name: Attach to release
+        if: env.TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" out/* --clobber
+
+      - name: Keep as artifact
+        if: env.TAG == ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: generic-image
+          path: out/
+          retention-days: 3
+          compression-level: 0   # already xz

@@ -23,7 +23,10 @@ mkdir -p "$PROFILE/chrome"
 cp -f /etc/kiosk/userChrome.css "$PROFILE/chrome/userChrome.css"
 
 START="$URL"
-if [ "$BOOT_INFO_SECONDS" -gt 0 ] 2>/dev/null; then
+if [ -z "$URL" ]; then
+  # No dashboard yet (public image): the info page explains how to set one, and stays
+  /usr/local/bin/kiosk-info "" 0 > "$HOME/boot-info.html" && START="file://$HOME/boot-info.html"
+elif [ "$BOOT_INFO_SECONDS" -gt 0 ] 2>/dev/null; then
   /usr/local/bin/kiosk-info "$URL" "$BOOT_INFO_SECONDS" > "$HOME/boot-info.html" \
     && START="file://$HOME/boot-info.html"
 fi

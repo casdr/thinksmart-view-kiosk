@@ -52,6 +52,8 @@
   input[type=text], input[type=number], input[type=password], select {
     width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px;
     background: var(--bg); color: var(--text); font: inherit; }
+  textarea { width: 100%; padding: 7px 9px; border: 1px solid var(--line); border-radius: 6px; resize: vertical;
+             background: var(--bg); color: var(--text); font: 12px/1.4 ui-monospace, Menlo, monospace; }
   input[type=range] { width: 100%; accent-color: var(--accent); }
   input[type=checkbox] { width: 18px; height: 18px; accent-color: var(--accent); }
   button { padding: 7px 12px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg);
@@ -85,6 +87,13 @@
         border: 1px solid var(--line); font: 12px/1.4 ui-monospace, Menlo, monospace; white-space: pre-wrap; word-break: break-all; }
   .wide { grid-column: 1 / -1; }
 
+  .setup { background: var(--warn); color: #fff; border-radius: 10px; padding: 12px 16px; margin-top: 16px; font-weight: 500; }
+  .err { color: var(--bad); }
+  #pinbox { position: fixed; inset: 0; background: rgba(0,0,0,.55); display: flex; align-items: center; justify-content: center; }
+  #pinbox[hidden] { display: none; }
+  #pinbox section { width: min(340px, 90vw); }
+  #pin { font-size: 26px; letter-spacing: .2em; text-align: center; }
+
   #toast { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); padding: 9px 16px; border-radius: 8px;
            background: var(--text); color: var(--bg); font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events: none; }
   #toast.show { opacity: .95; } #toast.err { background: var(--bad); color: #fff; }
@@ -99,6 +108,7 @@
   </div>
   <div class="status" id="status"></div>
 </header>
+<div class="setup" id="setup" hidden>Wi-Fi setup: choose the network for this display under Settings → Wi-Fi.</div>
 
 <nav>
   <a href="#control" data-tab="control">Control</a>
@@ -140,6 +150,19 @@
 <!-- Settings: set once -->
 <div class="tab grid" id="tab-settings">
   <section>
+    <h2>Wi-Fi</h2>
+    <p class="note" id="wifinow" style="margin-top:0"></p>
+    <p class="note err" id="wifierr" hidden></p>
+    <div class="row"><label for="wssid">Network</label>
+      <input type="text" id="wssid" list="wnets" maxlength="32" spellcheck="false" autocomplete="off"></div>
+    <datalist id="wnets"></datalist>
+    <div class="row"><label for="wpass">Password</label><input type="password" id="wpass" autocomplete="new-password" placeholder="empty for an open network"></div>
+    <div class="buttons"><button class="primary" id="wifisave">Connect</button></div>
+    <p class="note">When the display cannot connect, it starts its setup network again. Hold volume up
+      on the display for 5 seconds to start that network yourself.</p>
+  </section>
+
+  <section>
     <h2>Display</h2>
     <div class="row stack"><label for="url">Dashboard URL</label>
       <div class="inline"><input type="text" id="url" spellcheck="false"><button class="primary" id="urlsave">Save</button></div></div>
@@ -155,6 +178,9 @@
     <div class="row switch"><label for="wake">Wake on touch</label><input type="checkbox" id="wake"></div>
     <div class="row"><label for="bootinfo">Info page</label>
       <input type="number" id="bootinfo" min="0" max="300" title="Seconds at browser start, 0 = off"></div>
+    <div class="row"><label for="tz">Time zone</label>
+      <input type="text" id="tz" list="tzlist" spellcheck="false" autocomplete="off"></div>
+    <datalist id="tzlist"></datalist>
     <div class="buttons"><button class="primary" id="settingsave">Apply</button></div>
     <p class="note">Screen off after is in minutes, info page in seconds; 0 turns either off.</p>
   </section>
@@ -177,6 +203,15 @@
       <button class="danger" id="loginoff">Turn off login</button>
     </div>
     <p class="note" id="loginnote"></p>
+  </section>
+
+  <section>
+    <h2>SSH</h2>
+    <p class="note" id="sshnote" style="margin-top:0"></p>
+    <div class="row stack"><label for="sshkeys">Public keys, one per line</label>
+      <textarea id="sshkeys" rows="3" spellcheck="false" placeholder="ssh-ed25519 AAAA… you@laptop"></textarea></div>
+    <div class="buttons"><button class="primary" id="sshsave">Replace keys</button></div>
+    <p class="note">Logging in with a password is turned off; without a key nobody can log in over SSH.</p>
   </section>
 
   <section>
@@ -233,11 +268,19 @@
   </section>
 </div>
 </div>
+<div id="pinbox" hidden>
+  <section>
+    <h2>Enter the code</h2>
+    <p class="note" style="margin-top:0">The display shows a 6-digit code.</p>
+    <div class="row"><input type="text" id="pin" inputmode="numeric" maxlength="6" autocomplete="off"></div>
+    <div class="buttons"><button class="primary" id="pinok">OK</button></div>
+  </section>
+</div>
 <div id="toast"></div>
 
 <script>
 const $ = id => document.getElementById(id);
-let st = null, devDirty = false, mqttDirty = false, loginDirty = false;
+let st = null, devDirty = false, mqttDirty = false, loginDirty = false, wifiDirty = false, tzDirty = false;
 
 function toast(msg, err) {
   const t = $("toast");
@@ -250,10 +293,29 @@ async function post(path, body) {
     const r = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-TSV": "1" },
                                   body: JSON.stringify(body) });
     const j = await r.json().catch(() => ({}));
+    if (r.status === 403 && j.pin) { askPin(); return false; }
     if (!r.ok) throw new Error(j.error || r.statusText);
     return true;
   } catch (e) { toast(e.message, true); return false; }
 }
+
+// ---- code from the display (during Wi-Fi setup) ----
+function askPin() {
+  if (!$("pinbox").hidden) return;
+  $("pinbox").hidden = false; $("pin").value = ""; $("pin").focus();
+}
+async function sendPin() {
+  try {
+    const r = await fetch("/api/pin", { method: "POST", headers: { "Content-Type": "application/json", "X-TSV": "1" },
+                                        body: JSON.stringify({ pin: $("pin").value.trim() }) });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || r.statusText);
+    $("pinbox").hidden = true;
+    location.hash = "#settings"; showTab(); refresh();
+  } catch (e) { toast(e.message, true); $("pin").select(); }
+}
+$("pinok").onclick = sendPin;
+$("pin").addEventListener("keydown", e => { if (e.key === "Enter") sendPin(); });  // returning false would block typing
 const cmd = (topic, payload) => post("/api/command", { topic, payload: String(payload) });
 
 // ---- tabs ----
@@ -294,6 +356,21 @@ function render(s) {
     $("status").appendChild(el);
   }
 
+  const w = s.wifi;
+  $("setup").hidden = !w.setup;
+  if (w.setup && !render.jumped) { render.jumped = true; location.hash = "#settings"; }
+  $("wifinow").textContent = w.busy ? "Connecting…"
+    : w.setup ? `Setup network ${w.setup_ssid} is on.` + (w.ssid ? ` Saved network: ${w.ssid}.` : " No network saved yet.")
+    : w.ssid ? `Connected network: ${s.sensors.ssid || w.ssid}` : "No network saved.";
+  $("wifierr").hidden = !w.error; $("wifierr").textContent = w.error;
+  if (!editing($("wssid")) && !wifiDirty) $("wssid").value = w.ssid;
+  $("wnets").innerHTML = "";
+  for (const n of w.networks) {
+    const o = document.createElement("option");
+    o.value = n.ssid; o.label = `${n.signal}%${n.secure ? "" : " · open"}`;
+    $("wnets").appendChild(o);
+  }
+
   $("screen").checked = s.screen;
   if (!editing($("brightness"))) { $("brightness").value = s.brightness; $("bval").textContent = s.brightness + "%"; }
   $("page").textContent = s.sensors.page || "";
@@ -303,6 +380,10 @@ function render(s) {
   if (!editing($("timeout"))) $("timeout").value = s.timeout_min;
   $("wake").checked = s.wake_on_touch;
   if (!editing($("bootinfo"))) $("bootinfo").value = s.boot_info_seconds;
+  if (!editing($("tz")) && !tzDirty) $("tz").value = s.timezone;
+  const k = s.ssh;
+  $("sshnote").textContent = !k.user ? "No admin account on this display."
+    : k.keys.length ? `Keys for ${k.user}: ${k.keys.join(", ")}` : `No keys for ${k.user} yet: SSH is closed.`;
   if (!devDirty) { $("dname").value = s.name; $("did").value = s.id; }
   $("didex").textContent = s.id;
   const l = s.login;
@@ -347,7 +428,8 @@ function render(s) {
 async function refresh() {
   try {
     const r = await fetch("/api/state");
-    if (r.ok) render(await r.json());
+    if (r.status === 403) askPin();
+    else if (r.ok) render(await r.json());
   } catch (e) { /* display rebooting or offline: keep the last state */ }
 }
 
@@ -379,7 +461,36 @@ $("settingsave").onclick = async () => {
   if (!await cmd("timeout/set", $("timeout").value)) return;
   const body = { boot_info_seconds: Number($("bootinfo").value) };
   if (rotChanged) body.rotation = $("rotation").value;
-  if (await post("/api/settings", body)) { toast(rotChanged ? "Applied, browser restarting" : "Saved"); refresh(); }
+  const tzChanged = st && $("tz").value.trim() !== st.timezone;
+  if (tzChanged) body.timezone = $("tz").value.trim();
+  if (await post("/api/settings", body)) {
+    tzDirty = false;
+    toast(rotChanged || tzChanged ? "Applied, browser restarting" : "Saved"); refresh();
+  }
+};
+$("tz").oninput = () => tzDirty = true;
+$("tz").onfocus = async () => {
+  if ($("tzlist").options.length) return;
+  try {
+    const r = await fetch("/api/timezones");
+    if (!r.ok) return;
+    for (const z of await r.json()) { const o = document.createElement("option"); o.value = z; $("tzlist").appendChild(o); }
+  } catch (e) { /* the field still accepts a typed zone */ }
+};
+$("sshsave").onclick = async () => {
+  const keys = $("sshkeys").value;
+  if (!keys.trim() && !confirm("Remove all SSH keys? Nobody can then log in over SSH.")) return;
+  if (await post("/api/ssh", { keys })) { $("sshkeys").value = ""; toast("SSH keys saved"); refresh(); }
+};
+$("wssid").oninput = () => wifiDirty = true;
+$("wifisave").onclick = async () => {
+  const ssid = $("wssid").value, setup = st && st.wifi.setup;
+  if (!ssid) return toast("Enter a network name", true);
+  if (!setup && !confirm(`Switch to "${ssid}"? If the display cannot connect, it starts its setup network.`)) return;
+  if (await post("/api/wifi", { ssid, password: $("wpass").value })) {
+    wifiDirty = false; $("wpass").value = "";
+    toast(setup ? "Connecting. The setup network goes away; the display shows the result." : "Connecting…");
+  }
 };
 for (const id of ["dname", "did"]) $(id).oninput = () => devDirty = true;
 $("devsave").onclick = async () => {
