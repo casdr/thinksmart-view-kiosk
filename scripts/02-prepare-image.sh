@@ -19,6 +19,7 @@ DEV="${1:?usage: $0 <device> [extra.env ...] (e.g. office)}"; shift
 NURA_IMG="${NURA_IMG:-$(ls "$ROOT"/nura/*-qcom-msm8953.img 2>/dev/null | head -1)}"
 IMG_SIZE_MIB="${IMG_SIZE_MIB:-4000}"   # userdata partition is 4091 MiB
 PACKAGES="${PACKAGES:-$(sed 's/#.*//' "$ROOT/packages.txt" | xargs)}"
+PACKAGES_REMOVE="${PACKAGES_REMOVE:-$(sed 's/#.*//' "$ROOT/packages-remove.txt" | xargs)}"
 ALPINE="alpine:3.22"
 
 [ -f "$NURA_IMG" ] || { echo "No Nura image found in nura/ (see README)"; exit 1; }
@@ -56,7 +57,7 @@ SSH_PUBKEY="$(cat "$SSH_PUBKEY_FILE")"
 DEVICE_VARS=(SSH_PUBKEY WIFI_SSID WIFI_PSK WIFI_MAC ADMIN_USER ADMIN_PASSWORD MQTT_HOST MQTT_PORT
              MQTT_USER MQTT_PASSWORD MQTT_DISCOVERY_PREFIX ROTATION TIMEZONE DEVICE_ID DEVICE_NAME
              HOSTNAME KIOSK_URL BOOT_INFO_SECONDS UPDATE_REPO TSV_VERSION WEB_PORT WEB_USER WEB_PASSWORD)
-export "${DEVICE_VARS[@]}" PACKAGES
+export "${DEVICE_VARS[@]}" PACKAGES PACKAGES_REMOVE
 
 clone() { cp -c "$1" "$2" 2>/dev/null || cp "$1" "$2"; }
 
@@ -75,7 +76,7 @@ mkdir -p "$ROOT/build"
 
 # ---------- stage 1: base image (cached) ----------
 BASE="$ROOT/build/base-rootfs.img"
-STAMP_WANT="$(printf '%s\n' "$(basename "$NURA_IMG")" "$IMG_SIZE_MIB" "$PACKAGES" \
+STAMP_WANT="$(printf '%s\n' "$(basename "$NURA_IMG")" "$IMG_SIZE_MIB" "$PACKAGES" "$PACKAGES_REMOVE" \
   "$(shasum -a 256 "$ROOT/scripts/lib/stage-base.sh" "$ROOT/scripts/lib/in-image.sh" | cut -d' ' -f1)" \
   | shasum -a 256 | cut -d' ' -f1)"
 STAMP_HAVE="$(cat "$BASE.stamp" 2>/dev/null || true)"
@@ -84,7 +85,7 @@ if [ "${REBUILD_BASE:-0}" = 1 ] || [ ! -f "$BASE" ] || [ "$STAMP_WANT" != "$STAM
   rm -f "$BASE" "$BASE.stamp"
   clone "$NURA_IMG" "$BASE.tmp"
   truncate -s "${IMG_SIZE_MIB}M" "$BASE.tmp"
-  run_in_image "$BASE.tmp" "$ROOT/scripts/lib/stage-base.sh" GROW=1 -- PACKAGES
+  run_in_image "$BASE.tmp" "$ROOT/scripts/lib/stage-base.sh" GROW=1 -- PACKAGES PACKAGES_REMOVE
   mv "$BASE.tmp" "$BASE"
   echo "$STAMP_WANT" > "$BASE.stamp"
 else

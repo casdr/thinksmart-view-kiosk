@@ -6,7 +6,8 @@ Usage:
   tsv-update <tag>                 install that release tag
   tsv-update --file <tar.gz> <ver> install a local tarball (used by scripts/04-update.sh)
 
-Copies overlay/ onto /, installs the packages listed in packages.txt, records the version
+Copies overlay/ onto /, installs the packages listed in packages.txt, removes those in
+packages-remove.txt, records the version
 in /etc/tsv-version and restarts the agent and the kiosk. Per-display settings
 (/etc/kiosk/kiosk.env, /etc/tsv-agent.env, Wi-Fi) are not touched.
 """
@@ -77,15 +78,29 @@ def install_overlay(src):
             log(f"installed {dst}")
 
 
-def install_packages(root):
-    path = os.path.join(root, "packages.txt")
+def read_packages(root, name):
+    path = os.path.join(root, name)
     if not os.path.exists(path):
-        return
+        return []
     with open(path) as f:
-        pkgs = [w for line in f for w in line.split("#")[0].split()]
+        return [w for line in f for w in line.split("#")[0].split()]
+
+
+def install_packages(root):
+    pkgs = read_packages(root, "packages.txt")
     if pkgs:
         log(f"apk add {' '.join(pkgs)}")
         subprocess.run(["apk", "add", "-q", *pkgs], check=True)
+
+
+def remove_packages(root):
+    """Removes unused packages of the image. Runs after install_packages, so the packages it needs stay."""
+    with open("/etc/apk/world") as f:
+        world = set(f.read().split())
+    pkgs = [p for p in read_packages(root, "packages-remove.txt") if p in world]
+    if pkgs:
+        log(f"apk del {' '.join(pkgs)}")
+        subprocess.run(["apk", "del", "-q", *pkgs], check=True)
 
 
 def keep_retrying_wifi():
@@ -121,6 +136,7 @@ def main():
         safe_extract(tarball, x)
         root = find_root(x)
         install_packages(root)
+        remove_packages(root)
         install_overlay(os.path.join(root, "overlay"))
     with open(VERSION_FILE, "w") as f:
         f.write(version + "\n")

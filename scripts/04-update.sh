@@ -21,7 +21,7 @@ read -ra EXTRA <<< "${SSH_OPTS:-}"   # e.g. SSH_OPTS="-o StrictHostKeyChecking=a
 SSH=(ssh -o ConnectTimeout=10 ${EXTRA[@]+"${EXTRA[@]}"} "$USER_AT")   # empty array is "unbound" in bash 3.2
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
-COPYFILE_DISABLE=1 tar -czf "$TMP/update.tar.gz" -C "$ROOT" --exclude .DS_Store --exclude "._*" --exclude __pycache__ overlay packages.txt
+COPYFILE_DISABLE=1 tar -czf "$TMP/update.tar.gz" -C "$ROOT" --exclude .DS_Store --exclude "._*" --exclude __pycache__ overlay packages.txt packages-remove.txt
 echo "push $VERSION -> $USER_AT"
 "${SSH[@]}" 'cat > /tmp/tsv-update.tar.gz' < "$TMP/update.tar.gz"
 # Bootstrap: displays built before tsv-update existed get the installer from the archive itself.

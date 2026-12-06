@@ -2,6 +2,9 @@
 # Stage 1 (runs in chroot, cached): packages and generic system setup shared by all displays.
 apk update -q
 apk add -q $PACKAGES >/dev/null
+# Phosh and the GNOME apps of the image; after the add above, so what the kiosk needs stays
+DEL="$(for p in $PACKAGES_REMOVE; do grep -qx "$p" /etc/apk/world && echo "$p"; done)"
+[ -z "$DEL" ] || apk del -q $DEL >/dev/null
 
 # Unprivileged user that runs the browser
 id kiosk >/dev/null 2>&1 || adduser -D -s /sbin/nologin kiosk

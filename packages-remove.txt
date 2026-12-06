@@ -1,0 +1,9 @@
+# Packages of the Nura phosh image that the kiosk does not use (removed at build time and by tsv-update).
+# Removed after packages.txt is installed, so what the kiosk needs stays.
+postmarketos-ui-phosh phosh-mobile-settings phosh-tour postmarketos-tweaks-setting-definitions
+calls chatty decibels g4music loupe nautilus papers rygel showtime snapshot
+gnome-calculator gnome-calendar gnome-clocks gnome-console gnome-contacts gnome-maps gnome-software
+gnome-software-plugin-apk gnome-text-editor gnome-user-share gnome-weather
+flatpak fprintd gvfs-full gst-libav gst-plugins-bad gst-plugins-good gst-plugins-rs-dav1d
+# Used by the cage kiosk of releases before v0.5.0
+cage wlr-randr

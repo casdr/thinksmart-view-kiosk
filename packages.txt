@@ -1,2 +1,5 @@
 # Extra packages on top of the Nura image (installed at build time and by tsv-update)
 sway squeekboard iw py3-paho-mqtt font-noto font-noto-emoji
+# Pulled in by postmarketos-ui-phosh before; listed here so they stay when that is removed (packages-remove.txt)
+postmarketos-base-ui postmarketos-base-ui-networkmanager networkmanager-cli networkmanager-wifi
+gsettings-desktop-schemas dconf adwaita-icon-theme

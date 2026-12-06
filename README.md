@@ -129,7 +129,7 @@ curl -LO <same URL>.sha256 && shasum -a 256 -c *.sha256
 xz -dk *.img.xz
 ```
 
-Phosh stays installed but is disabled. The kiosk service takes over tty1.
+Phosh and the GNOME apps of the image are removed (`packages-remove.txt`), which frees about 750 MB. The kiosk service takes over tty1.
 
 ## Updates
 
