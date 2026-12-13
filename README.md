@@ -233,6 +233,7 @@ Hardware support status is taken from the Nura wiki:
 - The speaker does not work: the TAS5782M amplifier driver is a work in progress. So there is no TTS or media playback.
 - The camera and the ambient light sensor are not supported.
 - Bluetooth works for HID devices, but not for audio.
+- The Wi-Fi firmware (QCA9379 SDIO) never confirms a group key replacement or a key removal, and the stock ath10k driver drops the connection after waiting 3 s for that confirmation (`failed to set key ... (-110)` in `dmesg`). Some access point firmware triggers this on every connection. The image therefore ships `ath10k_core.ko` with [Jetha Chan's patch](kernel/patches/0001-ath10k-qca9379-sdio-no-sec-ind.patch), built for the image's kernel by `scripts/05-build-ath10k.sh` into `overlay/usr/lib/modules/<release>/updates/`. After a kernel update the stock module loads again until that script is rerun for the new kernel.
 - Firefox with GPU WebRender on freedreno flickers and shows stale frames, under cage and under sway, so the kiosk uses software WebRender (`overlay/etc/kiosk/user.js`). An idle dashboard leaves the CPU above 90% idle.
 
 ## Licenses
@@ -242,6 +243,7 @@ This project is MIT licensed (`LICENSE`). The release image also contains softwa
 - [Nura](https://nura.eco) (postmarketOS) and the Alpine packages in it, each under its own license (GPL, LGPL, MIT, MPL and others). The image is built from Nura build `20261127-0831` (`v26.06/qcom-msm8953/phosh`, see the workflow for the exact URL and checksum) plus the packages in `packages.txt`. The source of every package is in [Alpine aports](https://gitlab.alpinelinux.org/alpine/aports) and [postmarketOS pmaports](https://gitlab.postmarketos.org/postmarketOS/pmaports); `apk info -a <package>` on the display shows its version, license and project page.
 - Firmware from linux-firmware (`firmware-qcom-msm8953`, `firmware-qcom-adreno-a530`), under the redistribution terms of linux-firmware. The Wi-Fi and modem firmware is not in the image: the display loads it from its own partitions.
 - [lk2nd](https://github.com/msm8916-mainline/lk2nd) (BSD/GPL), built from tag `23.1` by `scripts/01-build-lk2nd.sh`.
+- `ath10k_core.ko` (GPL-2.0-only), built by `scripts/05-build-ath10k.sh` from [msm8953-mainline/linux](https://github.com/msm8953-mainline/linux) tag `v7.0.9-r0` with the kernel config in `kernel/` and the patches in `kernel/patches/`.
 
 Firefox is the unmodified Alpine package. This project is not affiliated with Nura, postmarketOS, Mozilla or Lenovo.
 

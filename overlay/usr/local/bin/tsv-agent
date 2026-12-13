@@ -118,7 +118,26 @@ def ensure_identity():
     print(f"identity: this display is {values['DEVICE_ID']} (tsv-{suffix})", flush=True)
 
 
+def index_patched_modules():
+    """Indexes the patched kernel modules in /usr/lib/modules/<release>/updates when they are newer than the index.
+
+    tsv-update does this too, but a display updating from v0.6.0 or older runs its old tsv-update,
+    which copies the modules without indexing them. The new modules load at the next boot.
+    """
+    base = "/usr/lib/modules"
+    for release in os.listdir(base) if os.path.isdir(base) else []:
+        updates = os.path.join(base, release, "updates")
+        if not os.path.isdir(updates):
+            continue
+        index = os.path.join(base, release, "modules.dep")
+        newest = max((os.path.getmtime(os.path.join(updates, f)) for f in os.listdir(updates)), default=0)
+        if not os.path.exists(index) or newest > os.path.getmtime(index):
+            subprocess.run(["depmod", "-a", release], timeout=120)
+            print(f"modules: indexed patched modules for kernel {release}", flush=True)
+
+
 ensure_identity()
+index_patched_modules()
 DEVICE_ID = ENV["DEVICE_ID"]
 MQTT_HOST = ENV.get("MQTT_HOST", "")
 DEVICE_NAME = ENV.get("DEVICE_NAME", DEVICE_ID)

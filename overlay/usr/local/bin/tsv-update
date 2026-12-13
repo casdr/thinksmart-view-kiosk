@@ -7,7 +7,7 @@ Usage:
   tsv-update --file <tar.gz> <ver> install a local tarball (used by scripts/04-update.sh)
 
 Copies overlay/ onto /, installs the packages listed in packages.txt, removes those in
-packages-remove.txt, records the version
+packages-remove.txt, indexes the patched kernel modules, records the version
 in /etc/tsv-version and restarts the agent and the kiosk. Per-display settings
 (/etc/kiosk/kiosk.env, /etc/tsv-agent.env, Wi-Fi) are not touched.
 """
@@ -122,6 +122,20 @@ def drop_touch_calibration():
         subprocess.run(["udevadm", "trigger", "--subsystem-match=input", "--action=change"])
 
 
+def update_module_index():
+    """Lets modprobe find the patched modules the overlay put in /usr/lib/modules/<release>/updates.
+
+    They are built for one kernel release; after a kernel update the stock modules load again
+    until scripts/05-build-ath10k.sh is rerun for the new kernel. They take effect at the next boot.
+    """
+    running = os.uname().release
+    for release in sorted(os.listdir("/usr/lib/modules")):
+        if os.path.isdir(os.path.join("/usr/lib/modules", release, "updates")):
+            subprocess.run(["depmod", "-a", release], check=True)
+            if release != running:
+                log(f"patched modules are for kernel {release}, this display runs {running}")
+
+
 def main():
     args = sys.argv[1:]
     with tempfile.TemporaryDirectory() as tmp:
@@ -138,6 +152,7 @@ def main():
         install_packages(root)
         remove_packages(root)
         install_overlay(os.path.join(root, "overlay"))
+    update_module_index()
     with open(VERSION_FILE, "w") as f:
         f.write(version + "\n")
     log(f"version {version} installed, restarting services")
