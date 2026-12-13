@@ -16,7 +16,7 @@ set -a
 set +a
 HOST="${2:-${DEVICE_HOST:-$HOSTNAME}}"
 USER_AT="${ADMIN_USER:-admin}@$HOST"
-VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
+VERSION="$(git -C "$ROOT" describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)"
 read -ra EXTRA <<< "${SSH_OPTS:-}"   # e.g. SSH_OPTS="-o StrictHostKeyChecking=accept-new"
 SSH=(ssh -o ConnectTimeout=10 ${EXTRA[@]+"${EXTRA[@]}"} "$USER_AT")   # empty array is "unbound" in bash 3.2
 

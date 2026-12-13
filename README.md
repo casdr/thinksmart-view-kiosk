@@ -174,6 +174,14 @@ curl -LO <same URL>.sha256 && shasum -a 256 -c *.sha256
 xz -dk *.img.xz
 ```
 
+Nura keeps only its latest builds (about two weeks). The build the release image is made from is also kept, unmodified, as the prerelease `nura-base-<build>` of this repository (see `NURA_BUILD` and `NURA_SHA256` in `.github/workflows/image.yaml`):
+
+```bash
+gh release download nura-base-<build> -R casdr/thinksmart-view-kiosk -D nura
+```
+
+A newer build needs kernel `7.0.9-msm8953`, the kernel of the patched Wi-Fi module in `overlay/usr/lib/modules/`; for another kernel, rerun `scripts/05-build-ath10k.sh` first. The workflow comment lists the steps.
+
 Phosh and the GNOME apps of the image are removed (`packages-remove.txt`), which frees about 750 MB. The kiosk service takes over tty1.
 
 ## Updates
@@ -240,7 +248,7 @@ Hardware support status is taken from the Nura wiki:
 
 This project is MIT licensed (`LICENSE`). The release image also contains software under other licenses:
 
-- [Nura](https://nura.eco) (postmarketOS) and the Alpine packages in it, each under its own license (GPL, LGPL, MIT, MPL and others). The image is built from Nura build `20261211-0901` (`v26.06/qcom-msm8953/phosh`, see the workflow for the exact URL and checksum) plus the packages in `packages.txt`. The source of every package is in [Alpine aports](https://gitlab.alpinelinux.org/alpine/aports) and [postmarketOS pmaports](https://gitlab.postmarketos.org/postmarketOS/pmaports); `apk info -a <package>` on the display shows its version, license and project page.
+- [Nura](https://nura.eco) (postmarketOS) and the Alpine packages in it, each under its own license (GPL, LGPL, MIT, MPL and others). The image is built from Nura build `20261211-0901` (`v26.06/qcom-msm8953/phosh`, see the workflow for the checksum) plus the packages in `packages.txt`. That Nura image is redistributed unmodified as the prerelease [`nura-base-20261211-0901`](https://github.com/casdr/thinksmart-view-kiosk/releases/tag/nura-base-20261211-0901), because images.nura.eco keeps only its latest builds. The source of every package is in [Alpine aports](https://gitlab.alpinelinux.org/alpine/aports) and [postmarketOS pmaports](https://gitlab.postmarketos.org/postmarketOS/pmaports); `apk info -a <package>` on the display shows its version, license and project page.
 - Firmware from linux-firmware (`firmware-qcom-msm8953`, `firmware-qcom-adreno-a530`), under the redistribution terms of linux-firmware. The Wi-Fi and modem firmware is not in the image: the display loads it from its own partitions.
 - [lk2nd](https://github.com/msm8916-mainline/lk2nd) (BSD/GPL), built from tag `23.1` by `scripts/01-build-lk2nd.sh`.
 - `ath10k_core.ko` (GPL-2.0-only), built by `scripts/05-build-ath10k.sh` from [msm8953-mainline/linux](https://github.com/msm8953-mainline/linux) tag `v7.0.9-r0` with the kernel config in `kernel/` and the patches in `kernel/patches/`.

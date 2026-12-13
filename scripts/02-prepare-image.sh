@@ -52,7 +52,7 @@ set +a
 # UPDATE_REPO empty = no update checks. No WIFI_SSID: the display starts its Wi-Fi setup network.
 # No DEVICE_ID/HOSTNAME: the display names itself after its MAC address (tsv_a1b2c3) on first boot.
 # shellcheck disable=SC2034  # exported below via DEVICE_VARS
-TSV_VERSION="$(git -C "$ROOT" describe --tags --always --dirty 2>/dev/null || echo dev)"
+TSV_VERSION="$(git -C "$ROOT" describe --tags --match 'v*' --always --dirty 2>/dev/null || echo dev)"
 # A generic image may leave all of these out (the release image does): they are then set in the
 # web interface (SSH key, MQTT broker, dashboard URL). A named display needs them.
 : "${SSH_PUBKEY_FILE:=}" "${MQTT_HOST:=}" "${KIOSK_URL:=}"
