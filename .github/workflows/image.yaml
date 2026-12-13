@@ -19,17 +19,31 @@ concurrency:
   group: image-${{ github.event.release.tag_name || inputs.tag || github.ref }}
 
 env:
-  # The Nura build the scripts were tested with. Nura keeps only its latest builds, so this
-  # needs a newer build when the download fails. Its kernel must match the patched module in
-  # overlay/usr/lib/modules (7.0.9-msm8953): otherwise rerun scripts/05-build-ath10k.sh.
-  NURA_URL: >-
-    https://images.nura.eco/bpo/v26.06/qcom-msm8953/phosh/20261211-0901/20261211-0901-nura-v26.06-phosh-qcom-msm8953.img.xz
+  # The Nura build the image is made from (v26.06/qcom-msm8953/phosh, kernel 7.0.9-msm8953).
+  # images.nura.eco keeps only its last two builds or so (about two weeks), so the first build
+  # of a pin copies the verified image to the prerelease nura-base-<build> of this repository
+  # and later builds download it from there. Prereleases are not "latest", so displays never
+  # offer them as an update.
+  #
+  # Moving to a newer Nura build:
+  #   1. Pick a build at https://images.nura.eco/bpo/v26.06/qcom-msm8953/phosh/ and set
+  #      NURA_BUILD to it and NURA_SHA256 to the sha256 listed for the image without -lk2nd.
+  #   2. Check its kernel: it must be 7.0.9-msm8953, the version of the patched ath10k_core.ko in
+  #      overlay/usr/lib/modules/7.0.9-msm8953/updates/. Otherwise rerun
+  #      scripts/05-build-ath10k.sh for the new kernel (scripts/lib/stage-device.sh stops the
+  #      build when they differ).
+  #   3. Run this workflow without a tag (Actions > Image > Run workflow, or
+  #      `gh workflow run image.yaml --ref <branch>`): it builds the image and creates the
+  #      nura-base-<build> prerelease. Update the build in README.md (Licenses).
+  NURA_BUILD: 20261211-0901
   NURA_SHA256: 9f14ec1ce311bc47903e8d65e8c09f8e2acac5d0f35870a792dde99d8191c450
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:
   image:
     name: Generic image
+    # Not for the release that holds the mirrored Nura image
+    if: ${{ !startsWith(github.event.release.tag_name || inputs.tag || '', 'nura-base-') }}
     runs-on: ubuntu-24.04-arm   # arm64: the image is prepared in a chroot without emulation
     timeout-minutes: 120
     steps:
@@ -45,12 +59,43 @@ jobs:
           df -h /
 
       - name: Download Nura image
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          file="$NURA_BUILD-nura-v26.06-phosh-qcom-msm8953.img.xz"
+          mirror="nura-base-$NURA_BUILD"
           mkdir -p nura
-          curl -fsSL --retry 3 -o nura/image.img.xz "$NURA_URL"
-          echo "$NURA_SHA256  nura/image.img.xz" | sha256sum -c
-          xz -d nura/image.img.xz
-          mv nura/image.img "nura/$(basename "$NURA_URL" .xz)"
+          if gh release download "$mirror" --pattern "$file" --dir nura; then
+            echo "Nura image from release $mirror"
+            mirrored=1
+          else
+            url="https://images.nura.eco/bpo/v26.06/qcom-msm8953/phosh/$NURA_BUILD/$file"
+            echo "Nura image from $url"
+            curl -fsSL --retry 3 -o "nura/$file" "$url"
+            mirrored=0
+          fi
+          echo "$NURA_SHA256  nura/$file" | sha256sum -c
+
+          # Keep the verified image: a release created with github.token starts no workflows
+          if [ "$mirrored" = 0 ]; then
+            {
+              echo "Unmodified Nura image $file, copied from images.nura.eco (which keeps only"
+              echo "its latest builds) so the image workflow can still build from it."
+              echo
+              echo "sha256: \`$NURA_SHA256\`"
+              echo
+              echo "Nura (postmarketOS) and the packages in it are free software under their own"
+              echo "licenses; sources are in Alpine aports and postmarketOS pmaports. See Licenses"
+              echo "in README.md. Not a kiosk release: displays do not offer it as an update."
+            } > nura/notes.md
+            gh release create "$mirror" "nura/$file" --prerelease --latest=false \
+              --target "$(git rev-parse HEAD)" --title "Nura base image $NURA_BUILD" \
+              --notes-file nura/notes.md \
+              || echo "::warning::Could not create release $mirror with the Nura image"
+            rm nura/notes.md
+          fi
+
+          xz -d "nura/$file"
 
       - name: Build lk2nd
         run: scripts/01-build-lk2nd.sh
