@@ -22,7 +22,7 @@ import urllib.request
 
 REPO = os.environ.get("UPDATE_REPO", "casdr/thinksmart-view-kiosk")  # empty = no GitHub updates
 VERSION_FILE = "/etc/tsv-version"
-ENABLE_UNITS = ["tsv-wifi-watchdog.service"]
+ENABLE_UNITS = ["tsv-wifi-watchdog.service", "tsv-screen-restore.service"]
 TOUCH_RULE = "/etc/udev/rules.d/99-touch-rotation.rules"
 
 

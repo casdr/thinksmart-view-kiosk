@@ -136,8 +136,18 @@ def index_patched_modules():
             print(f"modules: indexed patched modules for kernel {release}", flush=True)
 
 
+def enable_new_units():
+    """Enables units added in later releases: a display updating from an older release runs its old tsv-update."""
+    for unit in ("tsv-screen-restore.service",):
+        enabled = subprocess.run(["systemctl", "is-enabled", "-q", unit], timeout=60).returncode == 0
+        if os.path.exists(f"/etc/systemd/system/{unit}") and not enabled:
+            subprocess.run(["systemctl", "enable", unit], timeout=60)
+            print(f"units: enabled {unit}", flush=True)
+
+
 ensure_identity()
 index_patched_modules()
+enable_new_units()
 DEVICE_ID = ENV["DEVICE_ID"]
 MQTT_HOST = ENV.get("MQTT_HOST", "")
 DEVICE_NAME = ENV.get("DEVICE_NAME", DEVICE_ID)
@@ -161,8 +171,10 @@ def load_state():
         return {}
 
 
-state = {"brightness": 80, "timeout_min": 0, "wake_on_touch": True, **load_state()}
-screen_on = True
+AUTO_UPDATE_MODES = {"off": "Off", "software": "Kiosk software", "all": "Kiosk software and system packages"}
+state = {"brightness": 80, "timeout_min": 0, "wake_on_touch": True, "screen_on": True,
+         "auto_update": "off", "auto_update_time": "03:00", **load_state()}
+screen_on = state["screen_on"]  # kept across agent restarts and reboots, so an update at night leaves it off
 last_touch = time.monotonic()
 touch_active = False
 
@@ -188,6 +200,17 @@ def bl_write(name, value):
             f.write(str(value))
     except OSError:
         pass
+
+
+def set_screen(on):
+    """Turns the screen on or off and remembers it. The caller holds the lock."""
+    global screen_on
+    screen_on = on
+    if state["screen_on"] != on:
+        state["screen_on"] = on
+        save_state()
+    apply_screen()
+    publish_screen()
 
 
 def apply_screen():
@@ -228,7 +251,7 @@ def grab_touch(grab):
 
 
 def touch_loop():
-    global last_touch, screen_on
+    global last_touch
     for path in find_touch_devices():
         try:
             touch_fds.append(os.open(path, os.O_RDONLY | os.O_NONBLOCK))
@@ -248,9 +271,7 @@ def touch_loop():
                 last_touch = time.monotonic()
                 if not screen_on:
                     if state["wake_on_touch"]:
-                        screen_on = True
-                        apply_screen()
-                        publish_screen()
+                        set_screen(True)
                         time.sleep(0.3)
                     drain(fd)
 
@@ -328,13 +349,11 @@ def buttons_loop():
 
 
 def wake_screen():
-    global screen_on, last_touch
+    global last_touch
     with lock:
         last_touch = time.monotonic()
         if not screen_on:
-            screen_on = True
-            apply_screen()
-            publish_screen()
+            set_screen(True)
 
 
 # ---------- updates ----------
@@ -403,6 +422,51 @@ def install_update(kind):
     while unit_active(UPDATE_UNITS[kind]):  # the software update restarts this agent
         time.sleep(5)
     check_updates()
+
+
+def update_pending(kind):
+    info = updates[kind]
+    installed, latest = info.get("installed_version", ""), info.get("latest_version", "")
+    # A build ahead of the release (v0.6.1-3-gabc1234) is not downgraded
+    return bool(latest) and latest != installed and not installed.startswith(latest + "-")
+
+
+def auto_update_due():
+    """True once a day, in the hour from the set time (so a display that was off at that minute still updates)."""
+    if state["auto_update"] == "off":
+        return False
+    now = time.localtime()
+    h, m = map(int, state["auto_update_time"].split(":"))
+    since = now.tm_hour * 60 + now.tm_min - (h * 60 + m)
+    return 0 <= since < 60 and state.get("auto_update_last") != time.strftime("%Y-%m-%d", now)
+
+
+def auto_update(resume=False):
+    """Installs the pending updates of the chosen kinds. The screen keeps its state: the agent restores it.
+
+    The software update restarts this agent; with system packages chosen as well, the new agent
+    continues with those (auto_update_resume). The system upgrade reboots the display.
+    """
+    check_updates()
+    mode = state["auto_update"]
+    if not resume and mode != "off" and update_pending("software"):
+        print(f"auto update: kiosk software {updates['software']['latest_version']}", flush=True)
+        with lock:
+            state["auto_update_resume"] = mode == "all"
+            save_state()
+        install_update("software")
+        with lock:  # still here: the update did not restart the agent
+            state["auto_update_resume"] = False
+            save_state()
+    if mode == "all" and update_pending("system"):
+        print(f"auto update: system packages ({updates['system'].get('latest_version')})", flush=True)
+        install_update("system")
+    print("auto update: done", flush=True)
+
+
+def publish_auto_update():
+    client.publish(f"{BASE}/auto_update/state", AUTO_UPDATE_MODES[state["auto_update"]], retain=True)
+    client.publish(f"{BASE}/auto_update_time/state", state["auto_update_time"], retain=True)
 
 
 # ---------- browser control (Firefox Marionette) ----------
@@ -951,6 +1015,16 @@ def publish_discovery():
             "command_topic": f"{BASE}/update/{kind}/install", "payload_install": "install",
             "device_class": "firmware", "entity_category": "config",
         })
+    disc("select", "auto_update", {
+        "name": "Automatic updates", "icon": "mdi:update", "entity_category": "config",
+        "command_topic": f"{BASE}/auto_update/set", "state_topic": f"{BASE}/auto_update/state",
+        "options": list(AUTO_UPDATE_MODES.values()),
+    })
+    disc("text", "auto_update_time", {
+        "name": "Automatic update time", "icon": "mdi:clock-outline", "entity_category": "config",
+        "command_topic": f"{BASE}/auto_update_time/set", "state_topic": f"{BASE}/auto_update_time/state",
+        "pattern": r"^([01]\d|2[0-3]):[0-5]\d$", "min": 5, "max": 5,
+    })
     disc("binary_sensor", "touch", {
         "name": "Touch", "state_topic": f"{BASE}/touch", "device_class": "occupancy",
     })
@@ -1016,6 +1090,7 @@ def publish_all():
     client.publish(f"{BASE}/wake_on_touch/state", "ON" if state["wake_on_touch"] else "OFF", retain=True)
     client.publish(f"{BASE}/url/state", read_url(), retain=True)
     client.publish(f"{BASE}/touch", "OFF", retain=True)
+    publish_auto_update()
     for kind in updates:
         if updates[kind]:
             publish_update(kind)
@@ -1052,25 +1127,35 @@ def on_connect(c, userdata, flags, rc, props=None):
 
 
 COMMAND_TOPICS = {"screen/set", "brightness/set", "timeout/set", "wake_on_touch/set", "url/set", "navigate",
+                  "auto_update/set", "auto_update_time/set",
                   "cmd", "update/software/install", "update/system/install"}
 
 
 def command(topic, payload):
     """Apply a command from MQTT or the web interface. Raises ValueError on a bad value."""
-    global screen_on, last_touch
+    global last_touch
     with lock:
         if topic == "screen/set":
-            screen_on = payload == "ON"
             last_touch = time.monotonic()
-            apply_screen()
-            publish_screen()
+            set_screen(payload == "ON")
         elif topic == "brightness/set":
             state["brightness"] = max(1, min(100, int(float(payload))))
-            screen_on = True
             last_touch = time.monotonic()
             save_state()
-            apply_screen()
-            publish_screen()
+            set_screen(True)
+        elif topic == "auto_update/set":
+            mode = next((k for k, v in AUTO_UPDATE_MODES.items() if payload in (k, v)), None)
+            if not mode:
+                raise ValueError(f"automatic updates must be one of {', '.join(AUTO_UPDATE_MODES)}")
+            state["auto_update"] = mode
+            save_state()
+            publish_auto_update()
+        elif topic == "auto_update_time/set":
+            if not re.match(r"^([01]\d|2[0-3]):[0-5]\d$", payload):
+                raise ValueError("update time must be HH:MM (24 hours)")
+            state["auto_update_time"] = payload
+            save_state()
+            publish_auto_update()
         elif topic == "timeout/set":
             state["timeout_min"] = max(0, int(float(payload)))
             save_state()
@@ -1225,7 +1310,8 @@ def web_login(data):
 
 
 RETAINED_STATE = ["status", "screen/state", "brightness/state", "timeout/state", "wake_on_touch/state",
-                  "url/state", "touch", "update/software", "update/system"]
+                  "url/state", "touch", "update/software", "update/system", "auto_update/state",
+                  "auto_update_time/state"]
 
 
 def web_device(data):
@@ -1288,6 +1374,7 @@ def web_state():
         "url": read_url(), "rotation": env.get("ROTATION") or "normal",
         "boot_info_seconds": int(env.get("BOOT_INFO_SECONDS") or 0),
         "updates": {k: dict(v, in_progress=unit_active(UPDATE_UNITS[k])) for k, v in updates.items()},
+        "auto_update": state["auto_update"], "auto_update_time": state["auto_update_time"],
         "services": {u: run("systemctl", "is-active", u).strip() for u in ("kiosk", "tsv-wifi-watchdog")},
         "sensors": sensor_values,
     }
@@ -1567,7 +1654,7 @@ client.on_message = on_message
 
 
 def main():
-    global screen_on, touch_active
+    global touch_active
     write_status(f"connecting to {ENV['MQTT_HOST']}" if MQTT_HOST else "not set up (web interface → Settings → MQTT)")
     apply_screen()
     threading.Thread(target=touch_loop, daemon=True).start()
@@ -1580,6 +1667,7 @@ def main():
         client.connect_async(MQTT_HOST, int(ENV.get("MQTT_PORT", 1883)), keepalive=30)
         client.loop_start()
     last_sensors = last_ap = 0.0
+    started = time.monotonic()
     last_update_check = time.monotonic() - UPDATE_CHECK_INTERVAL + 30  # first check 30 s after start
     while True:
         now = time.monotonic()
@@ -1590,13 +1678,18 @@ def main():
                 client.publish(f"{BASE}/touch", "ON" if active else "OFF", retain=True)
             t = state["timeout_min"]
             if screen_on and t and now - last_touch > t * 60:
-                screen_on = False
-                apply_screen()
-                publish_screen()
+                set_screen(False)
         if now - last_ap > 5:
             last_ap = now
             ap_loop_step(now)
             reload_when_back(now)
+            with lock:
+                resume = state.get("auto_update_resume") and now - started > 60  # the software update restarted us
+                if resume or auto_update_due():
+                    state["auto_update_last"] = time.strftime("%Y-%m-%d")
+                    state["auto_update_resume"] = False
+                    save_state()
+                    background(auto_update, bool(resume))
         if now - last_update_check > UPDATE_CHECK_INTERVAL:
             last_update_check = now
             background(check_updates)

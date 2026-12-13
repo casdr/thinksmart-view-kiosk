@@ -17,13 +17,14 @@ Turn a Lenovo ThinkSmart View (CD-18781Y) into a Home Assistant wall display run
 
 | Entity | Function |
 |---|---|
-| `light.<id>_screen` | Backlight on/off and brightness |
+| `light.<id>_screen` | Backlight on/off and brightness; kept across restarts and reboots |
 | `number.<id>_screen_off_timeout` | Turn the screen off after N minutes without touch (0 = never) |
 | `switch.<id>_wake_on_touch` | Touching the screen while it is off turns it on |
 | `text.<id>_url` | Dashboard URL, loaded without restarting the browser |
 | `button.<id>_reload_page` / `button.<id>_dashboard` | Reload the current page / go back to the dashboard URL |
 | `button.<id>_restart_browser` / `button.<id>_reboot` | Restart the browser or the device |
 | `update.<id>_software` / `update.<id>_system` | Install a new release of this project / upgrade the OS packages (see [Updates](#updates)) |
+| `select.<id>_auto_update` / `text.<id>_auto_update_time` | Install updates automatically once a day at a set time (HH:MM) |
 | `binary_sensor.<id>_touch` | On for 30 s after the last touch |
 | `sensor.<id>_current_page` | Page the browser is showing |
 | `sensor.<id>_wifi_*` | Wi-Fi signal (dBm), SSID, access point, frequency, link speed |
@@ -188,6 +189,7 @@ Phosh and the GNOME apps of the image are removed (`packages-remove.txt`), which
 
 - **Kiosk software** (`update.<id>_software`) checks the GitHub releases of `UPDATE_REPO` every 6 hours. Install downloads the release, copies `overlay/` onto the device, installs the packages in `packages.txt` and restarts the agent and the browser. Per-display settings (Wi-Fi, URL, rotation, MQTT) are kept. Set `UPDATE_REPO=""` to turn it off, or point it at your fork.
 - **System packages** (`update.<id>_system`) shows pending `apk` upgrades. Install runs `apk upgrade` and reboots. Keep the backup from the install: a broken kernel upgrade means reflashing over EDL.
+- **Automatically** (`select.<id>_auto_update`, also in the web interface): *Kiosk software* or *Kiosk software and system packages* are installed once a day at `text.<id>_auto_update_time` (default 03:00, the display's time zone), or within the hour after it if the display was off at that time. Off by default. The screen keeps its state: a screen that was off stays off through the update and the reboot, apart from a few seconds early in boot.
 - **Push from your computer**: `scripts/04-update.sh office` sends the current checkout to a running display over SSH and installs it the same way. Set `DEVICE_HOST` in the device file if `HOSTNAME` does not resolve. Use this to test changes before tagging a release.
 
 A release is a git tag plus a GitHub release:

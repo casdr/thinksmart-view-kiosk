@@ -1,0 +1,12 @@
+[Unit]
+Description=Keep the screen off at boot when it was off
+DefaultDependencies=no
+After=local-fs.target systemd-backlight@backlight:backlight.service
+Before=sysinit.target kiosk.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/tsv-screen-restore
+
+[Install]
+WantedBy=sysinit.target

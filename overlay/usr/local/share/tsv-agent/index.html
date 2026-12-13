@@ -181,8 +181,16 @@
     <div class="row"><label for="tz">Time zone</label>
       <input type="text" id="tz" list="tzlist" spellcheck="false" autocomplete="off"></div>
     <datalist id="tzlist"></datalist>
+    <div class="row"><label for="autoupd">Automatic updates</label>
+      <select id="autoupd">
+        <option value="off">Off</option>
+        <option value="software">Kiosk software</option>
+        <option value="all">Kiosk software and system packages</option>
+      </select></div>
+    <div class="row"><label for="autotime">Update at</label><input type="time" id="autotime"></div>
     <div class="buttons"><button class="primary" id="settingsave">Apply</button></div>
-    <p class="note">Screen off after is in minutes, info page in seconds; 0 turns either off.</p>
+    <p class="note">Screen off after is in minutes, info page in seconds; 0 turns either off.
+      Automatic updates run once a day at the set time; the screen stays as it was. System packages reboot the display.</p>
   </section>
 
   <section>
@@ -380,6 +388,8 @@ function render(s) {
   if (!editing($("timeout"))) $("timeout").value = s.timeout_min;
   $("wake").checked = s.wake_on_touch;
   if (!editing($("bootinfo"))) $("bootinfo").value = s.boot_info_seconds;
+  if (!editing($("autoupd"))) $("autoupd").value = s.auto_update;
+  if (!editing($("autotime"))) $("autotime").value = s.auto_update_time;
   if (!editing($("tz")) && !tzDirty) $("tz").value = s.timezone;
   const k = s.ssh;
   $("sshnote").textContent = !k.user ? "No admin account on this display."
@@ -459,6 +469,8 @@ $("settingsave").onclick = async () => {
   const rotChanged = st && $("rotation").value !== st.rotation;
   if (rotChanged && !confirm("Change the rotation? The browser restarts.")) return;
   if (!await cmd("timeout/set", $("timeout").value)) return;
+  if (!await cmd("auto_update_time/set", $("autotime").value)) return;
+  if (!await cmd("auto_update/set", $("autoupd").value)) return;
   const body = { boot_info_seconds: Number($("bootinfo").value) };
   if (rotChanged) body.rotation = $("rotation").value;
   const tzChanged = st && $("tz").value.trim() !== st.timezone;

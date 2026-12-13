@@ -1,0 +1,30 @@
+#!/usr/bin/python3
+"""Turns the backlight off early in boot when the screen was off (tsv-agent's state.json).
+
+tsv-agent restores the screen too, but it starts only once the network is up; without this the
+screen would light up for half a minute at every reboot, for example after an update at night.
+"""
+import glob
+import json
+import time
+
+try:
+    with open("/var/lib/tsv-agent/state.json") as f:
+        on = json.load(f).get("screen_on", True)
+except (OSError, ValueError):
+    on = True
+
+if not on:
+    for _ in range(40):  # the backlight driver can still be loading
+        backlights = glob.glob("/sys/class/backlight/*")
+        if backlights:
+            break
+        time.sleep(0.5)
+    for bl in backlights:
+        for name, value in (("brightness", 0), ("bl_power", 4)):
+            try:
+                with open(f"{bl}/{name}", "w") as f:
+                    f.write(str(value))
+            except OSError:
+                pass
+    print("screen was off: backlight off")

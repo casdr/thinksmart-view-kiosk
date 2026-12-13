@@ -61,7 +61,7 @@ chmod 600 /etc/tsv-agent.env
 
 printf '%s\n' "$TSV_VERSION" > /etc/tsv-version
 
-systemctl enable kiosk.service tsv-agent.service tsv-wifi-watchdog.service
+systemctl enable kiosk.service tsv-agent.service tsv-wifi-watchdog.service tsv-screen-restore.service
 
 # Patched kernel modules from the overlay (usr/lib/modules/<release>/updates)
 for d in /usr/lib/modules/*/; do
