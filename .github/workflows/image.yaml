@@ -19,10 +19,12 @@ concurrency:
   group: image-${{ github.event.release.tag_name || inputs.tag || github.ref }}
 
 env:
-  # The Nura build the scripts were tested with
+  # The Nura build the scripts were tested with. Nura keeps only its latest builds, so this
+  # needs a newer build when the download fails. Its kernel must match the patched module in
+  # overlay/usr/lib/modules (7.0.9-msm8953): otherwise rerun scripts/05-build-ath10k.sh.
   NURA_URL: >-
-    https://images.nura.eco/bpo/v26.06/qcom-msm8953/phosh/20261127-0831/20261127-0831-nura-v26.06-phosh-qcom-msm8953.img.xz
-  NURA_SHA256: 6306d0a0815d32d26c1289481724344bca470529e8266b1337f79db12d72ed84
+    https://images.nura.eco/bpo/v26.06/qcom-msm8953/phosh/20261211-0901/20261211-0901-nura-v26.06-phosh-qcom-msm8953.img.xz
+  NURA_SHA256: 9f14ec1ce311bc47903e8d65e8c09f8e2acac5d0f35870a792dde99d8191c450
   TAG: ${{ github.event.release.tag_name || inputs.tag }}
 
 jobs:

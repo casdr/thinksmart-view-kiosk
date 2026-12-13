@@ -64,4 +64,10 @@ printf '%s\n' "$TSV_VERSION" > /etc/tsv-version
 systemctl enable kiosk.service tsv-agent.service tsv-wifi-watchdog.service
 
 # Patched kernel modules from the overlay (usr/lib/modules/<release>/updates)
-for d in /usr/lib/modules/*/; do depmod -a "$(basename "$d")"; done
+for d in /usr/lib/modules/*/; do
+  if [ ! -d "$d/kernel" ]; then
+    echo "patched modules for kernel $(basename "$d"), which this image does not have: rerun scripts/05-build-ath10k.sh" >&2
+    exit 1
+  fi
+  depmod -a "$(basename "$d")"
+done
